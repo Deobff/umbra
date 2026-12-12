@@ -140,8 +140,7 @@ options:
 ## Pricing
 
 Umbra does not have a public price list yet. We have not finished pricing
-research, and no price, tier or checkout is final. Pricing may be introduced in
-the future. Nothing in this repository is a quote or an offer.
+research
 
 If you are interested, contact:
 
