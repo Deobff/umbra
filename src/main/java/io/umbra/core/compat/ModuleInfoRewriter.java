@@ -10,16 +10,6 @@ import org.objectweb.asm.commons.ClassRemapper;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Remaps {@code module-info.class} descriptors through the naming mapping.
- *
- * <p>ASM's {@link ClassRemapper} rewrites {@code exports}/{@code opens}
- * packages via the package map and {@code uses}/{@code provides} classes via the
- * class map. Before rewriting, the descriptor is checked for package moves that
- * cannot be represented consistently; in {@code auto} mode such a descriptor is
- * dropped with a reason instead of being emitted stale, because an invalid
- * descriptor breaks JPMS resolution for the whole archive.</p>
- */
 public final class ModuleInfoRewriter {
 
     public enum Action {

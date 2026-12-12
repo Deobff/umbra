@@ -23,14 +23,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/**
- * One configuration group, rendered as a card of rows.
- *
- * <p>A row is a label (plus its engine key as a hint) on the left and the control
- * on the right, so scanning down the card gives a column of labels and a column
- * of controls instead of a ragged grid. Every rebuild cascades the rows in over
- * ~180 ms; the rows are new nodes each time, so there is nothing to reuse.</p>
- */
 final class OptionsView {
 
     private final ConsoleModel model;
@@ -51,7 +43,15 @@ final class OptionsView {
         HBox head = new HBox(10, title, meta);
         head.setAlignment(Pos.BASELINE_LEFT);
         head.getStyleClass().add("ux-card-head");
-        VBox body = new VBox(0, head, rows);
+        Label setting = new Label("SETTING");
+        setting.getStyleClass().add("ux-property-label");
+        Label value = new Label("VALUE");
+        value.getStyleClass().add("ux-property-label");
+        Region propertySpacer = new Region();
+        HBox.setHgrow(propertySpacer, Priority.ALWAYS);
+        HBox propertyHead = new HBox(8, setting, propertySpacer, value);
+        propertyHead.getStyleClass().add("ux-property-head");
+        VBox body = new VBox(0, head, propertyHead, rows);
         body.setPadding(new Insets(4, 4, 4, 4));
         card.getStyleClass().add("ux-card");
         card.getChildren().add(body);
@@ -59,10 +59,7 @@ final class OptionsView {
         scroll.setFitToWidth(true);
         scroll.getStyleClass().add("ux-scroll");
         scroll.setPadding(new Insets(0, 2, 0, 0));
-        // Pin the card to the viewport width. Without this the first layout pass
-        // measures the content at its preferred width, and a Slider whose skin ran
-        // layoutChildren at that width keeps a track that wide forever — the track
-        // then paints underneath the value readout.
+
         card.maxWidthProperty().bind(scroll.widthProperty().subtract(24));
         card.prefWidthProperty().bind(scroll.widthProperty().subtract(24));
     }
@@ -79,7 +76,6 @@ final class OptionsView {
         return current;
     }
 
-    /** Rebuilds the card for {@code groupTitle}. */
     void show(String groupTitle) {
         if (groupTitle == null) {
             return;
@@ -114,9 +110,7 @@ final class OptionsView {
             }
             for (GuiModeOptions.Spec spec : group.specs) {
                 if (spec.uiOnly()) {
-                    // These drive the front end itself (verify / seed / mapping) and
-                    // carry no engine key; the real controls live in the target bar,
-                    // so rendering them here would be a dead switch.
+
                     continue;
                 }
                 rows.getChildren().add(row(spec.label, spec.hint, control(spec)));
@@ -130,14 +124,12 @@ final class OptionsView {
         }
     }
 
-    /** Re-renders the current group (after a preset load). */
     void refresh() {
         if (current != null) {
             show(current);
         }
     }
 
-    /** Value/control mismatches found while rendering; empty when everything lines up. */
     java.util.List<String> issues() {
         return issues;
     }
@@ -146,31 +138,18 @@ final class OptionsView {
         issues.clear();
     }
 
-    /** Number of rendered rows for the current group. */
     int rowCount() {
         return rows.getChildren().size();
     }
 
-    /** Rendered row nodes, in display order (layout auditing). */
     java.util.List<Node> renderedRows() {
         return new java.util.ArrayList<Node>(rows.getChildren());
     }
 
-    /** Width available to a row, after the stylesheet and one layout pass. */
     double availableWidth() {
         return card.getWidth() - 8;
     }
 
-    /**
-     * Measures the rendered rows after a layout pass and reports geometry that
-     * reads as broken: a control wider than its row, a control pushed outside the
-     * row's bounds, or a label overlapping its control (the "text inside the
-     * slider" case).
-     *
-     * <p>Coordinates are taken from {@code boundsInParent} because both nodes share
-     * the row as parent; scene coordinates depend on the whole scroll pane being
-     * laid out and silently lie when it is not.</p>
-     */
     java.util.List<String> layoutIssues() {
         java.util.List<String> found = new java.util.ArrayList<String>();
         for (Node row : rows.getChildren()) {
@@ -184,10 +163,7 @@ final class OptionsView {
             Node text = box.getChildren().get(0);
             Node control = box.getChildren().get(box.getChildren().size() - 1);
             double rowWidth = box.getWidth();
-            // Preferred-width arithmetic is layout-independent and is what the row
-            // actually needs; the bounds below can be stale when the scroll pane has
-            // not been resized to its viewport yet, so they are only consulted when
-            // the row was laid out at a plausible width.
+
             double labelPref = text.prefWidth(-1);
             double controlPref = control.prefWidth(-1);
             double needed = labelPref + controlPref + box.getSpacing();
@@ -227,11 +203,6 @@ final class OptionsView {
         return node.getClass().getSimpleName();
     }
 
-    /**
-     * Scene-space rectangles of every slider and its value readout in the current
-     * group, one line per row: {@code <label> slider=x,y,w,h readout=x,y,w,h}.
-     * Used by the pixel check that proves the readout is not drawn on the track.
-     */
     java.util.List<String> sliderGeometry() {
         java.util.List<String> out = new java.util.ArrayList<String>();
         for (Node row : rows.getChildren()) {
@@ -273,9 +244,7 @@ final class OptionsView {
             text.getChildren().add(sub);
             name.setTooltip(new Tooltip(hint));
         }
-        // The label column is bounded and the control keeps its preferred width:
-        // without the two bounds HBox shrinks both under pressure and the value
-        // readout ends up drawn on top of the slider track.
+
         text.setMaxWidth(420);
         text.setMinWidth(0);
         HBox.setHgrow(text, Priority.NEVER);
@@ -314,16 +283,11 @@ final class OptionsView {
                         + " (range " + spec.min + ".." + spec.max + ")");
             }
             Slider slider = new Slider(spec.min, spec.max, value);
-            // The hard maximum is the important one: a Region reports MAX_VALUE for
-            // its max width, so an HBox happily stretches a slider across the whole
-            // row and the readout then sits on top of the track.
+
             slider.setPrefWidth(200);
             slider.setMinWidth(140);
             slider.setMaxWidth(200);
-            // Belt and braces: the JavaFX 8 slider skin can lay its track out wider
-            // than the control (it keeps the width from an earlier layout pass), and
-            // the track then paints underneath the neighbouring readout. Clipping to
-            // the control bounds makes that impossible regardless of the skin.
+
             javafx.scene.shape.Rectangle clip = new javafx.scene.shape.Rectangle();
             clip.widthProperty().bind(slider.widthProperty());
             clip.heightProperty().bind(slider.heightProperty());
@@ -348,9 +312,7 @@ final class OptionsView {
                 model.specs.put(spec.id, String.valueOf(current));
                 onChange.run();
             });
-            // GridPane instead of HBox: two columns with fixed widths cannot overlap
-            // each other, while an HBox happily squeezes a child under pressure and
-            // paints the readout on top of the track.
+
             GridPane pair = new GridPane();
             pair.setHgap(10);
             pair.setAlignment(Pos.CENTER_LEFT);
@@ -375,8 +337,7 @@ final class OptionsView {
             choice.getItems().addAll(spec.values);
             String value = raw == null || raw.trim().isEmpty() ? spec.defaultValue : raw.trim();
             if (value != null && !value.isEmpty() && !spec.values.contains(value)) {
-                // A preset can name a value the control model does not list; showing it
-                // keeps the control truthful instead of rendering an empty box.
+
                 choice.getItems().add(value);
                 issues.add(spec.id + ": enum value '" + value + "' is not in the declared list");
             }
@@ -398,7 +359,6 @@ final class OptionsView {
         return field;
     }
 
-    /** {@code true/false/1/0/on/off/yes/no} in any case; {@code null} when unknown. */
     private static Boolean parseBool(String value) {
         if (value == null || value.trim().isEmpty()) {
             return null;

@@ -1,26 +1,26 @@
 #requires -Version 5.1
-<#
-.SYNOPSIS
-    Builds, tests and packages Umbra.
 
-.DESCRIPTION
-    Umbra deliberately avoids a build tool: a single JDK 8 and the vendored
-    ASM jars are enough. This keeps the build reproducible on a locked-down
-    machine and makes a clean build fast enough for CI.
 
-    Tasks:
-      compile  Compile src/main/java into build/classes (resources copied too).
-      test     Compile and run the self-test harness under src/test/java.
-      dist     Produce the executable fat jar dist/umbra.jar.
-      gui      Start the desktop GUI from the compiled classes.
-      clean    Remove build/ and dist/.
-      all      compile + test + dist (default).
 
-.EXAMPLE
-    .\build.ps1
-    .\build.ps1 -Task compile
-    .\build.ps1 -Task test -SkipDist
-#>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 param(
     [ValidateSet('all', 'compile', 'test', 'dist', 'package', 'gui', 'clean')]
     [string]$Task = 'all',
@@ -41,7 +41,6 @@ if ($BuildDir) {
 $Classes = Join-Path $Build 'classes'
 $TestClasses = Join-Path $Build 'test-classes'
 $LibDir = Join-Path $Root 'lib'
-# A custom -BuildDir also gets its own dist/ so parallel agents and branches did not overwrite the shared dist\umbra.jar.
 if ($BuildDir) { $Dist = Join-Path $Build 'dist' } else { $Dist = Join-Path $Root 'dist' }
 $MainSources = Join-Path $Root 'src\main\java'
 $TestSources = Join-Path $Root 'src\test\java'
@@ -76,12 +75,12 @@ function Write-Step([string]$Message) {
     Write-Host "==> $Message" -ForegroundColor Cyan
 }
 
-<#
-    SHA-256 through .NET rather than Get-FileHash. The cmdlet ships in a module
-    that is not auto-loadable on every build host (it is missing on the CI
-    runners), and these checksums are a release artifact, so the hashing must not
-    depend on module autoloading.
-#>
+
+
+
+
+
+
 function Get-Sha256Hex([string]$Path) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
@@ -97,19 +96,20 @@ function Get-Sha256Hex([string]$Path) {
     return ([System.BitConverter]::ToString($digest) -replace '-', '').ToLowerInvariant()
 }
 
-<#
-    Runs a native tool without letting PowerShell turn its stderr output into a
-    terminating NativeCommandError. javac prints deprecation notes on stderr on
-    every JDK, so the exit code is the only signal we trust.
-#>
+
+
+
+
+
 function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$Label) {
     $errFile = Join-Path $Build ("stderr-" + [guid]::NewGuid().ToString('N') + ".txt")
     $outFile = Join-Path $Build ("stdout-" + [guid]::NewGuid().ToString('N') + ".txt")
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
+        $code = 0
         & $Exe @Arguments 1> $outFile 2> $errFile
-        $code = $LASTEXITCODE
+        if (Test-Path variable:LASTEXITCODE) { $code = $LASTEXITCODE }
         $stdout = if (Test-Path $outFile) { Get-Content $outFile -Raw -ErrorAction SilentlyContinue } else { '' }
         $stderr = if (Test-Path $errFile) { Get-Content $errFile -Raw -ErrorAction SilentlyContinue } else { '' }
         if ($stdout -and $stdout.Trim()) { Write-Host $stdout.TrimEnd() }
@@ -178,13 +178,8 @@ function Build-Test {
         $relative = $runner.FullName.Substring($TestClasses.Length + 1)
         $className = $relative.Substring(0, $relative.Length - 6).Replace('\', '.').Replace('/', '.')
         Write-Host ("  running {0}" -f $className)
-        # A hung test must never hang the whole build (guards against a
-        # pathological sample in a teammate's test); 240s per runner.
         $log = Join-Path $Build ("test-" + $className + ".log")
         $err = Join-Path $Build ("test-" + $className + ".err")
-        # Run through cmd so the real child exit code is available in
-        # $LASTEXITCODE (Start-Process's ExitCode is unreliable for console
-        # children in Windows PowerShell 5.1).
         $cp = "$Classes;$TestClasses;$LibCp"
         $commandLine = '"' + $Java + '" -cp "' + $cp + '" ' + $className + ' > "' + $log + '" 2> "' + $err + '"'
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -204,9 +199,6 @@ function Build-Test {
 }
 
 function Copy-GuiArtifacts {
-    # The desktop front end lives in its own jar because it needs JavaFX, which the
-    # build JDK does not have to ship. Refresh it next to the engine jar on every
-    # dist/package run, otherwise dist\ keeps launching the previous console.
     $guiJar = Join-Path $Root 'gui-fx\umbra-gui-fx.jar'
     if (-not (Test-Path $guiJar)) {
         $buildFx = Join-Path $Root 'gui-fx\build-fx.cmd'
@@ -248,7 +240,7 @@ function Build-Dist {
         'Manifest-Version: 1.0',
         'Main-Class: io.umbra.cli.Main',
         'Implementation-Title: Umbra',
-        'Implementation-Version: 3.4.1',
+        'Implementation-Version: 3.4.2',
         'Created-By: Umbra build.ps1'
     )
     [System.IO.File]::WriteAllText($manifest, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
@@ -265,9 +257,7 @@ function Build-Package {
     $distJar = Join-Path $Dist 'umbra.jar'
     if (-not (Test-Path $distJar)) { Build-Dist }
     Write-Step 'package'
-    $version = '3.4.1'
-    # Refreshes dist\umbra-gui-fx.jar, the launchers and the example config next to
-    # the engine jar, and builds the GUI when it is missing.
+    $version = '3.4.2'
     Copy-GuiArtifacts
     $guiJar = Join-Path $Root 'gui-fx\umbra-gui-fx.jar'
     $stage = Join-Path $Build 'package'
@@ -294,7 +284,6 @@ function Build-Package {
     if (Test-Path $zip) { Remove-Item $zip -Force }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
-    # Checksums cover the two user-facing artifacts.
     $sums = Join-Path $Dist 'SHA256SUMS'
     $lines = New-Object System.Collections.Generic.List[string]
     foreach ($artifact in @($distJar, $zip)) {
@@ -313,8 +302,6 @@ switch ($Task) {
     'test' { Build-Compile; Build-Test; return }
     'dist' { Build-Compile; Build-Dist; return }
     'package' {
-        # Keep an already-built dist/umbra.jar byte-identical when packaging a
-        # tested release candidate; only build it when it is missing.
         if (-not (Test-Path (Join-Path $Dist 'umbra.jar'))) {
             Build-Compile
             Build-Dist
@@ -323,8 +310,6 @@ switch ($Task) {
         return
     }
     'gui' {
-        # The console is a JavaFX jar of its own (the engine jar stays JavaFX-free),
-        # so refresh it next to the engine jar and start it from there.
         if (-not (Test-Path (Join-Path $Dist 'umbra.jar'))) {
             Build-Compile
             Build-Dist

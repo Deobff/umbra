@@ -49,16 +49,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-/**
- * Plain-main tests for Umbra's data-protection layer (no JUnit dependency).
- *
- * <p>Covered: ChaCha20 known-answer vector (RFC 8439) and round-trips, AES-CTR
- * and sealed-envelope authentication/tamper rejection, key derivation,
- * constant-time comparison/wiping, the string-encryption pass on the demo JAR
- * (no plaintext constants left), and a full class-encryption round-trip on a
- * generated tiny JAR (archive rewritten, loaded through a
- * {@link URLClassLoader}, original main invoked, tampered index rejected).</p>
- */
 public final class CryptoTest {
 
     private static int checks;
@@ -138,16 +128,6 @@ public final class CryptoTest {
         }
     }
 
-    /**
-     * Pins the build-side primitives to the two self-contained runtime templates.
-     *
-     * <p>{@code UmbraStringDecryptor} and {@code UmbraIndyBootstrap} are injected
-     * without the crypto helper, so they cannot call into {@code Cipher} or
-     * {@code UmbraCrypto} - they re-implement the domain-prefixed KDFs. U1-crypto.md
-     * §3.3 records exactly that shape as the failure mode of another product
-     * ("the two sides each wrote the same formulas once"), so the pair is asserted
-     * here instead of trusted.</p>
-     */
     private static void testRuntimeTemplatePairs() throws Exception {
         String[] samples = { "Hello, Umbra!", "", "unicode \u00e9\u00fc" };
         long[] keys = { 1L, 0x9E3779B97F4A7C15L, -42L };
@@ -171,9 +151,7 @@ public final class CryptoTest {
         byte[] nonce = Cipher.first(Cipher.sha256("pair-nonce".getBytes(StandardCharsets.UTF_8)), 12);
         check(Arrays.equals(Cipher.aesIv(key, nonce), UmbraCrypto.aesIv(key, nonce)),
                 "the AES IV derivation is identical on both sides");
-        // The KDF separators are 4-byte domain ids (UmbraCrypto.K1..K17) rather than
-        // the retired D_* label words; the invariant is unchanged: no two domains
-        // may render the same word, or one derivation replays into another.
+
         java.util.Set<Integer> domainIds = new java.util.HashSet<Integer>();
         for (int id = UmbraCrypto.K1; id <= UmbraCrypto.K17; id++) {
             domainIds.add(Integer.valueOf(id));
@@ -644,6 +622,8 @@ public final class CryptoTest {
                 jar.closeEntry();
             }
 
+            testEclipseEncryptionPolicy(dir, input, classDir, compiler);
+
             Path output = dir.resolve("tiny-encrypted.jar");
             List<String> seedTierLog = new ArrayList<String>();
             EngineResult result = runEngine(config(input, output,
@@ -854,6 +834,93 @@ public final class CryptoTest {
         } finally {
             deleteRecursively(dir);
         }
+    }
+
+    private static void testEclipseEncryptionPolicy(Path dir, Path input, Path classDir,
+                                                    JavaCompiler compiler) throws Exception {
+        String loaderName = "org.eclipse.jdt.internal.jarinjarloader.JarRsrcLoader";
+        String loaderEntry = loaderName.replace('.', '/') + ".class";
+        Path source = dir.resolve("JarRsrcLoader.java");
+        Files.write(source, ("package org.eclipse.jdt.internal.jarinjarloader;\n"
+                + "public final class JarRsrcLoader {\n"
+                + "  public static void main(String[] args) throws Exception {\n"
+                + "    tiny.Hello.main(args);\n"
+                + "  }\n"
+                + "}\n").getBytes(StandardCharsets.UTF_8));
+        check(compiler.run(null, null, null, "-encoding", "UTF-8", "-source", "1.8",
+                "-target", "1.8", "-cp", classDir.toString(), "-d", classDir.toString(),
+                source.toString()) == 0, "Eclipse loader fixture compiles");
+        Map<String, byte[]> entries = readZip(input);
+        Manifest manifest = readManifest(input);
+        manifest.getMainAttributes().putValue("Main-Class", loaderName);
+        manifest.getMainAttributes().putValue("Rsrc-Main-Class", "tiny.Hello");
+        manifest.getMainAttributes().putValue("Rsrc-Class-Path", "./");
+        ByteArrayOutputStream manifestBytes = new ByteArrayOutputStream();
+        manifest.write(manifestBytes);
+        entries.put("META-INF/MANIFEST.MF", manifestBytes.toByteArray());
+        entries.put(loaderEntry, Files.readAllBytes(classDir.resolve(loaderEntry)));
+        Path eclipse = dir.resolve("eclipse.jar");
+        writeZip(eclipse, entries);
+        Path marker = dir.resolve("eclipse-marker.txt");
+        invokeLoader(eclipse, loaderName, new String[] { marker.toString() });
+        check(Files.isRegularFile(marker), "unprotected Eclipse fixture runs");
+
+        for (String allow : new String[] { null, "false" }) {
+            for (boolean existing : new boolean[] { false, true }) {
+                Path output = dir.resolve("eclipse-" + allow + "-" + existing + ".jar");
+                byte[] previous = Files.readAllBytes(input);
+                if (existing) {
+                    Files.write(output, previous);
+                }
+                UmbraConfig.Builder builder = config(eclipse, output,
+                        "classEncryption.enabled", "true").toBuilder();
+                if (allow != null) {
+                    builder.option("classEncryption.allowSkip", allow);
+                }
+                assertEclipseEncryptionRefused(builder.build());
+                check(existing ? Arrays.equals(previous, Files.readAllBytes(output))
+                                : !Files.exists(output),
+                        "Eclipse refusal preserves the output state (allow=" + allow
+                                + ", existing=" + existing + ")");
+            }
+        }
+        Path maximum = dir.resolve("eclipse-maximum.jar");
+        assertEclipseEncryptionRefused(io.umbra.core.config.Presets.apply(
+                config(eclipse, maximum, "classEncryption.allowSkip", "false"), "maximum"));
+        check(!Files.exists(maximum), "maximum cannot silently emit an unsealed Eclipse jar");
+
+        Path allowed = dir.resolve("eclipse-allowed.jar");
+        List<String> log = new ArrayList<String>();
+        EngineResult result = runEngine(config(eclipse, allowed,
+                "classEncryption.enabled", "true", "classEncryption.allowSkip", "true",
+                "string.allowKeylessFallback", "true"), log);
+        check(stat(result, "classEncryption.skipped.layout") == 1,
+                "explicit Eclipse fallback counts the skipped encryption");
+        check("eclipse-runnable-jar".equals(result.stats().text("classEncryption.skipReason")),
+                "explicit Eclipse fallback reports its reason");
+        check(findLog(log, "classEncryption.allowSkip=true") != null,
+                "Eclipse fallback names its explicit opt-in");
+        check(readZip(allowed).containsKey(loaderEntry), "Eclipse loader is preserved");
+        check(UmbraVerifier.verify(allowed).isEmpty(), "explicit Eclipse output verifies");
+        Files.delete(marker);
+        invokeLoader(allowed, mainClass(allowed), new String[] { marker.toString() });
+        check(("tiny-ok:util-value:" + RESOURCE_SECRET).equals(
+                new String(Files.readAllBytes(marker), StandardCharsets.UTF_8)),
+                "explicit Eclipse fallback still runs with reflection and resources");
+    }
+
+    private static void assertEclipseEncryptionRefused(UmbraConfig config) throws Exception {
+        boolean refused = false;
+        try {
+            runEngine(config);
+        } catch (IllegalStateException failure) {
+            refused = true;
+            check(failure.getMessage().contains("Eclipse")
+                            && failure.getMessage().contains("classEncryption.allowSkip=true"),
+                    "Eclipse refusal identifies the layout and required opt-in: "
+                            + failure.getMessage());
+        }
+        check(refused, "Eclipse class encryption requires an explicit allowSkip opt-in");
     }
 
     private static UmbraConfig config(Path input, Path output, String... options) throws Exception {

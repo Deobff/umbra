@@ -5,6 +5,9 @@ import io.umbra.core.api.PassContext;
 import io.umbra.core.model.ClassPool;
 import io.umbra.core.jni.CGenerator;
 import io.umbra.core.jni.NativeCompiler;
+import io.umbra.core.jni.NativeMutation;
+import io.umbra.core.jni.NativeStringScrubber;
+import io.umbra.core.jni.NativePe;
 import io.umbra.core.jni.NativeMethodTranslator;
 import io.umbra.core.jni.NativeSettings;
 import io.umbra.core.jni.intrinsic.IntrinsicTable;
@@ -57,31 +60,10 @@ import java.util.Random;
 import java.util.Set;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Native (JNI) code generation.
- *
- * <p>Eligible method bodies are transpiled to C, compiled into a shared library
- * with the configured compiler and rebound as {@code native} methods. Binding
- * uses the JVM&#39;s JNI symbol lookup: every method gets short and long
- * {@code Java_<mangled>} exports (JNI name mangling rules, including unicode
- * escapes). {@code RegisterNatives} is intentionally not used because HotSpot
- * initializes the class as a side effect of that call, which would run class
- * initializers at library-load time. The compiled library is embedded in the
- * output JAR as a raw resource; an injected loader class extracts it at runtime
- * and loads it from a synthesized {@code <clinit>} hook before any native method
- * can run.</p>
- *
- * <p>The pass is deliberately conservative: anything the translator cannot
- * faithfully reproduce (constructors, class initializers, invalid bytecode,
- * monitors, {@code invokedynamic}, ...) keeps its Java implementation. When the
- * C toolchain is missing or compilation fails and {@code native.atomic=true}
- * (default) the pass logs a warning and leaves the whole program untouched.</p>
- */
 public final class NativeCodePass implements Pass {
 
     private static final long ZIP_TIME = 315532800000L;
 
-    /** Name the translated class initializer is published under. */
     private static final String CLINIT_NATIVE_NAME = "$umbraClinit";
 
     private static final String INCLUDE_DESC =
@@ -93,7 +75,7 @@ public final class NativeCodePass implements Pass {
 
     @Override
     public String name() {
-        return "native-code";
+        return "native-code-generation";
     }
 
     @Override
@@ -145,6 +127,8 @@ public final class NativeCodePass implements Pass {
             CGenerator generator = new CGenerator();
 
             generator.configureLiteralKey(context.random().nextLong());
+            generator.configureConstantMask(settings.constantMask());
+            generator.configureFlowNoise(settings.flowNoise());
             boolean antiDump = settings.antiDump();
             boolean antiBackfill = settings.antiBackfill();
             String resourceName = resourceName(context, settings);
@@ -252,22 +236,11 @@ public final class NativeCodePass implements Pass {
 
             Map<String, String> replacements = new LinkedHashMap<String, String>();
 
-            // The injected loader template declares its JAR entry as @@RESOURCE@@
-            // (UmbraNativeLoader.RESOURCE). The old map only knew @@CODELIB@@ - the
-            // key the class-encryption loader uses - so every single-pass native
-            // build kept the literal placeholder and died at runtime with
-            // UnsatisfiedLinkError. Keep both: @@RESOURCE@@ feeds the native loader,
-            // @@CODELIB@@ stays for a bridge loader that declares it.
             replacements.put("@@RESOURCE@@", resourceName);
             replacements.put("@@CODELIB@@", resourceName);
             replacements.put("@@ANTIDUMP@@", String.valueOf(antiDump));
             replacements.put("@@ANTIBACKFILL@@", String.valueOf(antiBackfill));
             replacements.put("@@AKEY@@", hex16(antiDumpKey));
-            // The fingerprint is not known before the library is compiled. Leave its
-            // placeholders in the injected template and fill them below, so both the
-            // constant-pool copies and the static fields end up with the same chunks.
-            // (Substituting dummy zeros at injection time used to leave the fields on
-            // the dummy value while only the folded string literal got the real one.)
 
             String sharedLoader = context.classes().getMeta("native.loader");
             if (sharedLoader != null && !sharedLoader.isEmpty()) {
@@ -275,8 +248,10 @@ public final class NativeCodePass implements Pass {
                 loaderInjected = false;
             } else {
                 context.log().warn("native-code: native.loader missing; injecting a second loader");
-                loaderName = TemplateInjector.inject(context.classes(), UmbraNativeLoader.class,
-                        RuntimeNames.path("N"), context.config().seed(), replacements);
+                loaderName = TemplateInjector.injectAscii(context.classes(), UmbraNativeLoader.class,
+                        io.umbra.core.util.NativeNames.allocate(context.classes(),
+                                context.config().seed(), "ump-loader"),
+                        context.config().seed(), replacements);
                 loaderInjected = true;
             }
             if (antiDump || antiBackfill) {
@@ -285,7 +260,8 @@ public final class NativeCodePass implements Pass {
 
             generator.configureRegistration(loaderName);
 
-            String sourceText = generator.finish();
+            String sourceText = NativeStringScrubber.scrub(generator.finish(),
+                    context.config().seed() ^ 0xBB67AE8584CAA73BL);
 
             if (!sourceText.contains("umbra_bind_loader(JNIEnv* env, jclass loader")
                     || !sourceText.contains("const char* registerName")) {
@@ -306,8 +282,16 @@ public final class NativeCodePass implements Pass {
             for (String target : targets) {
                 Path libraryFile = nativeDirectory.resolve(
                         "umbra_native_" + target.toLowerCase(java.util.Locale.ROOT) + librarySuffix(target));
+                String compilerFlags = settings.compilerFlags();
+                if (settings.stripSymbols() && compilerFlags.indexOf("-s") < 0) {
+                    compilerFlags = compilerFlags.isEmpty() ? "-s" : compilerFlags + " -s";
+                }
+                if (compilerFlags.indexOf("-fvisibility=hidden") < 0) {
+                    compilerFlags = compilerFlags.isEmpty() ? "-fvisibility=hidden"
+                            : compilerFlags + " -fvisibility=hidden";
+                }
                 NativeCompiler.Result result = NativeCompiler.compile(compiler, sourceFile,
-                        libraryFile, osFamily(target), settings.compilerFlags(), context.log());
+                        libraryFile, osFamily(target), compilerFlags, context.log());
                 compiledMillis += result.millis();
                 if (!result.success()) {
                     context.log().error("native-code: compilation failed for %s with %s; keeping Java methods",
@@ -323,7 +307,8 @@ public final class NativeCodePass implements Pass {
                     failIfNotAtomic(context, settings, "native compilation failed");
                     return;
                 }
-                byte[] library = Files.readAllBytes(result.library());
+                byte[] library = NativePe.harden(Files.readAllBytes(result.library()),
+                        context.config().seed(), target);
                 layout.append(PayloadLayout.line(target, offset, offset + library.length));
                 offset += library.length;
                 libraries.add(library);
@@ -343,9 +328,7 @@ public final class NativeCodePass implements Pass {
             context.stats().add("native.payload.enabled", settings.payload() ? 1 : 0);
 
             if (antiDump) {
-                // The digest covers the *decompressed* payload: the loader rebuilds
-                // exactly these bytes before System.load, so one digest serves every
-                // platform folded into this build.
+
                 String fingerprint = sha256Hex(libraryBytes);
                 if (fingerprint == null || fingerprint.length() != 64) {
                     throw new IllegalStateException(
@@ -355,13 +338,12 @@ public final class NativeCodePass implements Pass {
                 replacements.put("@@FP1@@", fingerprint.substring(24, 44));
                 replacements.put("@@FP2@@", fingerprint.substring(44, 64));
             } else {
-                // antiDump is off: the constants are dead but must not survive as
-                // placeholders, or the fail-closed loader assertion below rejects a
-                // build that is perfectly fine.
+
                 replacements.put("@@FP0@@", "000000000000000000000000");
                 replacements.put("@@FP1@@", "00000000000000000000");
                 replacements.put("@@FP2@@", "00000000000000000000");
             }
+            setLoaderCodelib(context.classes(), loaderName, resourceName);
             patchLoaderConstants(context.classes(), loaderName, replacements);
             assertLoaderReady(context, context.classes(), loaderName);
 
@@ -411,6 +393,9 @@ public final class NativeCodePass implements Pass {
             context.stats().add("native.idSites", generator.idSiteCount());
             context.stats().add("native.idDedup", generator.idSiteCount() - generator.uniqueIdCount());
             context.stats().add("native.intrinsics", generator.intrinsicCount());
+            context.stats().add("native.constantMask", settings.constantMask() ? 1 : 0);
+            context.stats().add("native.flowNoise", settings.flowNoise() ? 1 : 0);
+            context.stats().add("native.stripSymbols", settings.stripSymbols() ? 1 : 0);
             context.stats().add("native.antiDump", antiDump ? 1 : 0);
             context.stats().add("native.antiDump.fingerprint", antiDump ? 1 : 0);
             context.stats().add("native.antiBackfill", antiBackfill ? 1 : 0);
@@ -452,11 +437,6 @@ public final class NativeCodePass implements Pass {
         }
     }
 
-    /**
-     * A {@code <clinit>} whose body was translated. The rename and the body wipe
-     * only happen after the whole library compiled, so a failed build leaves the
-     * original initializer untouched.
-     */
     private static final class ClinitRewrite {
         final ClassWork work;
         final MethodNode method;
@@ -631,12 +611,9 @@ public final class NativeCodePass implements Pass {
             }
         }
         helper.maxLocals = constructor.maxLocals;
-        // The extracted tail may legitimately need at least as much stack as the
-        // whole constructor; leave headroom so a verifier never rejects it.
+
         helper.maxStack = Math.max(constructor.maxStack, 8) + 4;
 
-        // Deep snapshot: the rebuild below moves the original nodes into a new
-        // InsnList, so a shallow reference cannot restore them on rollback.
         Map<LabelNode, LabelNode> snapshotLabels =
                 new java.util.IdentityHashMap<LabelNode, LabelNode>();
         for (AbstractInsnNode insn = constructor.instructions.getFirst(); insn != null;
@@ -851,15 +828,6 @@ public final class NativeCodePass implements Pass {
         return false;
     }
 
-    /**
-     * Drops targets this compiler cannot actually produce.
-     *
-     * <p>A plain host gcc cannot cross-compile, yet the compiler invocation only
-     * differs by OS family: asking for {@code WINDOWS_AARCH64} would silently emit
-     * an x86-64 image and then label it AARCH64 in {@code layout.txt}, so the
-     * protected program would load the wrong architecture on that machine. Only a
-     * cross compiler (zig) may claim architectures other than the host's.</p>
-     */
     private static List<String> filterTargets(NativeSettings settings, String compiler,
                                               PassContext context) {
         List<String> requested = settings.targets();
@@ -886,7 +854,6 @@ public final class NativeCodePass implements Pass {
         return kept;
     }
 
-    /** Maps {@code WINDOWS_X86_64} back to the compiler's OS family flag. */
     private static String osFamily(String target) {
         String normalized = target == null ? "" : target.toUpperCase(java.util.Locale.ROOT);
         if (normalized.startsWith("LINUX")) {
@@ -922,6 +889,7 @@ public final class NativeCodePass implements Pass {
     }
 
     private List<ClassWork> select(PassContext context, NativeSettings settings) {
+        boolean forceAll = context.config().optionBool("native.forceAll", false);
         ClassPool pool = context.classes();
         List<String> names = new ArrayList<String>(pool.classes().keySet());
         Collections.sort(names);
@@ -981,8 +949,8 @@ public final class NativeCodePass implements Pass {
                 if (annotated) {
                     context.stats().add("native.annotations.included", 1);
                 }
-                if (context.rules().keepMethod(name, method)
-                        || context.rules().hasKeepAnnotation(method)) {
+                if (!forceAll && (context.rules().keepMethod(name, method)
+                        || context.rules().hasKeepAnnotation(method))) {
                     context.log().debug("native-code: %s#%s%s is kept", name, method.name, method.desc);
                     continue;
                 }
@@ -1051,21 +1019,14 @@ public final class NativeCodePass implements Pass {
             }
         }
         InsnList hook = new InsnList();
-        // Fail closed. The loader checks the payload fingerprint before System.load and
-        // the backfill challenge right after it, but the old ensureLoaded()/POP pair
-        // discarded that verdict: a refused payload still reached the native
-        // register() call and died as a bare UnsatisfiedLinkError that looks like a
-        // JNI wiring bug. assertLoaded() throws the recorded refusal instead, so the
-        // class fails to initialize and no unbound native method can run.
+
         hook.add(GuardSupport.indirectCall(dispatch, loaderName, "assertLoaded", "()V"));
         AsmUtil.pushInt(hook, classId);
         hook.add(new LdcInsnNode(org.objectweb.asm.Type.getObjectType(node.name)));
         hook.add(GuardSupport.indirectCall(dispatch, loaderName, "register",
                 "(ILjava/lang/Class;)I"));
         hook.add(new InsnNode(Opcodes.POP));
-        // The original <clinit> body now lives in a native method; it runs after
-        // the library is loaded and the class is registered, and before anything
-        // else observes this class, which preserves JLS 12.4.2 ordering.
+
         if (clinitNative != null) {
             hook.add(new MethodInsnNode(Opcodes.INVOKESTATIC, node.name, clinitNative, "()V",
                     false));
@@ -1085,18 +1046,6 @@ public final class NativeCodePass implements Pass {
         }
     }
 
-    /**
-     * Fail-closed sanity check of the loader that will carry this build.
-     *
-     * <p>A missing {@code native.loader} used to be logged as a warning and papered
-     * over with a second, silently injected loader; whether its placeholders were
-     * actually substituted (the {@code @@RESOURCE@@}/{@code @@CODELIB@@} mismatch did
-     * exactly this) or whether it even declared the two entry points the native
-     * library registers was only discovered at run time, as an
-     * {@code UnsatisfiedLinkError} inside {@code <clinit>}. The pass now verifies its
-     * own product before it converts a single method: no placeholder may survive and
-     * {@code register(I,Class)I}/{@code verifyChallenge(I)J} must be declared native.</p>
-     */
     private static void assertLoaderReady(PassContext context, ClassPool pool, String loaderName) {
         ClassNode loader = pool.getClass(loaderName);
         if (loader == null) {
@@ -1159,6 +1108,18 @@ public final class NativeCodePass implements Pass {
             }
         }
         return false;
+    }
+
+    private static void setLoaderCodelib(ClassPool pool, String loaderInternalName, String resourceName) {
+        ClassNode loader = pool.getClass(loaderInternalName);
+        if (loader == null) {
+            return;
+        }
+        for (FieldNode field : loader.fields) {
+            if (field.name.equals("CODELIB") && (field.access & Opcodes.ACC_STATIC) != 0) {
+                field.value = resourceName;
+            }
+        }
     }
 
     private static void patchLoaderConstants(ClassPool pool, String loaderInternalName,

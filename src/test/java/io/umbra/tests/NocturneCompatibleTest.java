@@ -16,7 +16,6 @@ import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Checks that Nocturne can optionally wrap the classic body passes. */
 public final class NocturneCompatibleTest {
 
     private static int checks;
@@ -41,7 +40,8 @@ public final class NocturneCompatibleTest {
             options.put("antiLlm.enabled", "false");
 
             Path output = dir.resolve("compatible.jar");
-            UmbraConfig compatible = GuiConfig.build(input, output, 808L, options, dir);
+            UmbraConfig compatible = GuiConfig.build(input, output, options, dir)
+                    .toBuilder().seed(808L).build();
             EngineResult result = new UmbraEngine(Log.console(false)).run(compatible, null);
             Map<String, Long> stats = result.stats().snapshot();
             check(stat(stats, "nocturne.methods") > 0, "Nocturne methods present in compatible mode");
@@ -58,7 +58,8 @@ public final class NocturneCompatibleTest {
             exclusiveOptions.put("flowObfuscation.enabled", "true");
             exclusiveOptions.put("methodVirtualization.enabled", "true");
             Path exclusiveOut = dir.resolve("exclusive.jar");
-            UmbraConfig exclusive = GuiConfig.build(input, exclusiveOut, 809L, exclusiveOptions, dir);
+            UmbraConfig exclusive = GuiConfig.build(input, exclusiveOut, exclusiveOptions, dir)
+                    .toBuilder().seed(809L).build();
             EngineResult exclusiveResult = new UmbraEngine(Log.console(false)).run(exclusive, null);
             Map<String, Long> exclusiveStats = exclusiveResult.stats().snapshot();
             check(stat(exclusiveStats, "nocturne.methods") > 0, "exclusive Nocturne methods present");

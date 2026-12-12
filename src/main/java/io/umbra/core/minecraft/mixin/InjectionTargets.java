@@ -3,23 +3,6 @@ package io.umbra.core.minecraft.mixin;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Parses the {@code method} element of Mixin injection annotations.
- *
- * <p>Supported forms, all of which are legal in Mixin annotations:</p>
- * <ul>
- *   <li>{@code name} - any descriptor of that member on the mixin targets;</li>
- *   <li>{@code name(desc)} - an exact member on the mixin targets;</li>
- *   <li>{@code Lowner;name(desc)} - an explicit owner in internal form;</li>
- *   <li>{@code owner.name(desc)} - an explicit owner as a binary or internal
- *       name (the final dot separates the owner from the member).</li>
- * </ul>
- *
- * <p>The element may be a single string, an array of strings or a nested
- * array/list; every element is parsed independently. Constructors and static
- * initializers are skipped because Umbra never renames them, and malformed
- * entries only produce a note.</p>
- */
 public final class InjectionTargets {
 
     private InjectionTargets() {

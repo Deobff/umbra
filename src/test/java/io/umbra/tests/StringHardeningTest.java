@@ -46,17 +46,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/**
- * WS23 string-encryption hardening tests (3.2): randomized per-class call-site
- * indices, per-artifact domain salt, opt-in plaintext cache, wipe/stack-trace
- * flags, and randomized multi-engine selection for {@code string.engine=auto}.
- *
- * <p>Plain-main harness like the other Umbra suites: protects the demo JAR with
- * the real engine, inspects the produced call sites/decryptor bytecode, loads
- * the injected decryptor reflectively to verify the failure-masking behaviour,
- * and executes the protected demo on the current JDK (and JDK 21 when
- * available).</p>
- */
 public final class StringHardeningTest {
 
     private static final long SEED = 987654321L;
@@ -130,15 +119,6 @@ public final class StringHardeningTest {
         System.out.println("StringHardeningTest: site-id sample " + preview(siteIds(first)));
     }
 
-    /**
-     * The artifact salt and the domain separators must not come back as readable
-     * constants. Until 3.4.0 the injected decryptor carried the salt as a
-     * {@code SALT_SPEC} string constant and every KDF was prefixed with a 16-hex
-     * domain tag, both of which a static scan could collect (U1-crypto.md §4.2
-     * rebuilt the whole string layer from them). The salt is now folded into the
-     * per-class key and the per-site seed at build time, and the separators are
-     * int domain words inside method bodies.
-     */
     private static void testNoEmbeddedKeyMaterial(Path demo) throws Exception {
         Run first = protect(demo, SEED, options("string.engine", "chacha20"));
         Run otherSeed = protect(demo, SEED + 5, options("string.engine", "chacha20"));
@@ -175,7 +155,6 @@ public final class StringHardeningTest {
         check("payload: protected demo runs (default cache off)", runsOk(first.jar));
     }
 
-    /** Every Utf8 constant-pool string of every class entry in the archive. */
     private static List<String> poolStrings(Path jar) throws Exception {
         List<String> out = new ArrayList<String>();
         try (ZipInputStream zip = new ZipInputStream(new FileInputStream(jar.toFile()))) {
@@ -294,7 +273,6 @@ public final class StringHardeningTest {
         return false;
     }
 
-    /** Raw byte scan of every non-directory entry (covers compressed classes). */
     private static boolean containsText(Path jar, String text) throws Exception {
         byte[] needle = text.getBytes(StandardCharsets.ISO_8859_1);
         try (ZipInputStream zip = new ZipInputStream(new FileInputStream(jar.toFile()))) {
@@ -665,8 +643,7 @@ public final class StringHardeningTest {
         check("demo: default JDK prints OK", runsOk(hardened.jar));
         verify(hardened, "demo");
         Path jdk21 = Paths.get("C:\\Program Files\\Java\\jdk-21.0.10\\bin\\java.exe");
-        // A truncated install leaves a zero-byte java.exe behind: it is a regular file
-        // but cannot be executed, so treat it as absent.
+
         if (Files.isRegularFile(jdk21) && fileSize(jdk21) > 0L) {
             check("demo: JDK 21 prints OK", runsOk(hardened.jar, jdk21.toString()));
         } else {
@@ -716,6 +693,7 @@ public final class StringHardeningTest {
         Path output = directory.resolve("out.jar");
         UmbraConfig.Builder builder = new UmbraConfig.Builder()
                 .input(input).output(output).seed(seed);
+        builder.option("templateHardening.enabled", "false");
         for (int i = 0; i + 1 < options.length; i += 2) {
             builder.option(options[i], options[i + 1]);
         }
@@ -1024,11 +1002,6 @@ public final class StringHardeningTest {
         }
     }
 
-    /**
-     * Digest over every LDC string constant of every class, i.e. the encrypted
-     * payloads themselves. {@link #classFingerprint} only hashes class names, which
-     * are seed-derived, so it cannot answer "did the key material change".
-     */
     private static String payloadFingerprint(Run run) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

@@ -13,27 +13,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/**
- * The line-number map written next to a protected archive and read back by
- * {@link StackTraceRetracer}.
- *
- * <p>Format (UTF-8, one record per line, tab separated, first line is the
- * version header):</p>
- * <pre>
- * umbra-linemap 1
- * C  oldClass              newClass
- * M  oldClass  oldMethod  oldDescriptor  newMethod
- * L  oldClass  oldMethod  oldDescriptor  oldLine  newLine1,newLine2
- * </pre>
- *
- * <p>The rename columns follow a change-log layout: the map is keyed
- * by the original names and the retracer builds the reverse (obfuscated to
- * original) index while reading. An old source line may map to several new
- * lines, which is why the line column is a list.</p>
- */
 public final class LineMap {
 
-    /** Header of the current format. Readers refuse anything else. */
     public static final String HEADER = "umbra-linemap 1";
 
     private final Map<String, String> classOldToNew = new LinkedHashMap<String, String>();
@@ -62,8 +43,7 @@ public final class LineMap {
             byNewName = new LinkedHashMap<String, String>();
             methodNewToOld.put(oldClass, byNewName);
         }
-        // Two overloads may collapse onto one new name; the retracer then keeps the
-        // obfuscated spelling instead of guessing.
+
         String existing = byNewName.get(newMethod);
         if (existing == null) {
             byNewName.put(newMethod, oldMethod);
@@ -94,12 +74,10 @@ public final class LineMap {
         }
     }
 
-    /** Original class name for an obfuscated one, or {@code null}. */
     public String originalClass(String newName) {
         return classNewToOld.get(newName);
     }
 
-    /** Original method name for an obfuscated one, or {@code null} when ambiguous. */
     public String originalMethod(String oldClass, String newMethod) {
         Map<String, String> byNewName = methodNewToOld.get(oldClass);
         if (byNewName == null) {
@@ -109,7 +87,6 @@ public final class LineMap {
         return value == null || value.isEmpty() ? null : value;
     }
 
-    /** Original line for an obfuscated one, or {@code null}. */
     public Integer originalLine(String oldClass, String oldMethod, int newLine) {
         Map<String, Map<Integer, Integer>> byMethod = lineNewToOld.get(oldClass);
         if (byMethod == null) {
@@ -128,7 +105,6 @@ public final class LineMap {
         return byLine.get(Integer.valueOf(newLine));
     }
 
-    /** Obfuscated name to original name, for header lines and diagnostics. */
     public Map<String, String> classesNewToOld() {
         return Collections.unmodifiableMap(classNewToOld);
     }
@@ -155,7 +131,6 @@ public final class LineMap {
         return total;
     }
 
-    /** Renders the map in the format described in the class comment. */
     public String render() {
         StringBuilder out = new StringBuilder(4096);
         out.append(HEADER).append('\n');
@@ -178,7 +153,7 @@ public final class LineMap {
                     .append(key.substring(second + 1)).append('\t')
                     .append(methodOldToNew.get(key)).append('\n');
         }
-        // Line records are emitted old-line ascending, exactly like the change log does.
+
         Map<String, Map<String, TreeMap<Integer, List<Integer>>>> grouped =
                 new LinkedHashMap<String, Map<String, TreeMap<Integer, List<Integer>>>>();
         for (Map.Entry<String, Map<String, Map<Integer, Integer>>> byClass : lineNewToOld.entrySet()) {
@@ -230,7 +205,6 @@ public final class LineMap {
         Files.write(target, render().getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Reads a map, ignoring blank lines and comments; unknown records are skipped. */
     public static LineMap read(Path source) throws IOException {
         List<String> lines = Files.readAllLines(source, StandardCharsets.UTF_8);
         LineMap map = new LineMap();
@@ -271,7 +245,7 @@ public final class LineMap {
                     try {
                         news.add(Integer.valueOf(piece.trim()));
                     } catch (NumberFormatException ignored) {
-                        // a malformed entry is dropped, never fatal
+
                     }
                 }
                 map.mapLine(parts[1], parts[2], parts[3], oldLine, news);

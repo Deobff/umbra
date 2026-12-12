@@ -8,13 +8,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.TableSwitchInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/**
- * Donor {@code SwitchSeedLoaderRenderer}'s dispatch idea, moved where it keeps
- * the stack map frames valid: the XOR value is routed through a
- * {@code tableswitch} over {@code (a ^ b) & 3}, so there is no straight-line
- * {@code a ^ b} left to pattern-match and every case rebuilds the same result
- * with a different operator.
- */
 public final class SwitchSeedLoader implements SeedLoader {
 
     @Override

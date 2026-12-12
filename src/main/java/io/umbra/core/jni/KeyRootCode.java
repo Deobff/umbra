@@ -2,31 +2,6 @@ package io.umbra.core.jni;
 
 import java.security.MessageDigest;
 
-/**
- * Emits the native key-root bridge and the P6 gate (native side).
- *
- * <h3>Key root (P0)</h3>
- *
- * <p>The per-build 32-byte root never appears as a contiguous constant in the
- * shipped image: it is split into eight {@code uint32} words, each XOR-masked
- * with a word derived at run time from a second random block and a build seed,
- * and rebuilt into a stack buffer for one HMAC before being wiped.</p>
- *
- * <p>{@code keyRoot(slot, sub, out)} = {@code HMAC-SHA256(root, label || LE32(slot)
- * || LE32(sub))}. A debugger probe decides between the real and a stable fake key;
- * both return {@code 0}.</p>
- *
- * <h3>Gate (P6)</h3>
- *
- * <p>Slot 1 is the bootstrap key and is always released; slot 2 is the business
- * payload key and is only released after the challenge/response handshake
- * ({@code gateChallenge}/{@code gateAttest}). The gate keeps up to
- * {@value #GATE_SLOTS} unconsumed nonces for concurrent decryption, compares the
- * response in constant time and sets a sticky {@code gate_open}. A failed attest
- * only returns non-zero: no detection flag, no message change. When the gate is
- * compiled out or the bridge could not register its gate symbols, every slot is
- * released exactly like before.</p>
- */
 public final class KeyRootCode {
 
     public static final String KEY_ROOT_METHOD = "keyRoot";
@@ -101,33 +76,12 @@ public final class KeyRootCode {
     private KeyRootCode() {
     }
 
-    // The unseeded newRoot() / newGateSecret() pair was removed: both had no
-    // production caller left (NativeGuardPass uses newGateSecret(seed) and the
-    // build root comes from BuildRoot), and keeping a random helper next to the
-    // deterministic one is exactly the trap that broke reproducibility before.
-
-    /**
-     * Build-time gate secret for a pinned run seed.
-     *
-     * <p>The unsown variant above made two builds with the same {@code --seed} embed
-     * different gate material, which moved every byte of the compiled bridge and
-     * broke the reproducibility contract in {@code ARCHITECTURE.md}. The seeded
-     * variant derives from {@link io.umbra.core.util.BuildRoot} with a domain label
-     * of its own, so it cannot collide with the build root.</p>
-     */
     public static byte[] newGateSecret(long seed) {
         return io.umbra.core.util.BuildRoot.derive(seed, GATE_SECRET_LABEL);
     }
 
-    /** Domain label for the seeded gate secret; changing it changes the compiled bridge. */
     private static final String GATE_SECRET_LABEL = "umbra.native.gate.v1";
 
-    /**
-     * Deterministic seed for the mask/salt RNG compiled into the key bridge.
-     *
-     * <p>Domain-separated from {@code BuildRoot.derive}: the label is different and
-     * the secret material is mixed in, so the mask never equals the build root.</p>
-     */
     private static long maskSeed(byte[] root, long secret, byte[] gateSecret) {
         try {
             java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
@@ -318,10 +272,7 @@ public final class KeyRootCode {
             throw new IllegalArgumentException("key root must be 32 bytes");
         }
         boolean gate = gateEnabled && gateSecret != null && gateSecret.length == KEY_SIZE;
-        // Build-time mask material must be a pure function of the inputs: the old
-        // unseeded SecureRandom put different salts, seeds and gate salts into every
-        // bridge built from the same --seed. Derive the RNG from a domain-separated
-        // hash of the root/secret/gate material instead.
+
         java.util.Random random = new java.util.Random(maskSeed(root, secret, gateSecret));
         int seed = random.nextInt();
         int[] salt = new int[8];
@@ -361,9 +312,7 @@ public final class KeyRootCode {
         out.append("#define UMBRA_KEY_LABEL_LEN ").append(LABEL.length()).append('\n');
         out.append("#define UMBRA_GATE_ENABLED ").append(gate ? 1 : 0).append('\n');
         out.append("#define UMBRA_GATE_SLOTS ").append(GATE_SLOTS).append('\n');
-        // Build-time switch for the stderr diagnostics. Default 0: the diagnostic
-        // strings spell out the sealed entry points and the "umbra" prefix, so a
-        // shipped bridge carries none of them unless the build asks for them.
+
         String diagFlag = System.getenv("UMBRA_GATE_DIAG");
         boolean gateDiag = "1".equals(diagFlag) || "true".equalsIgnoreCase(diagFlag);
         out.append("#define UMBRA_GATE_DIAG ").append(gateDiag ? 1 : 0).append('\n');
@@ -1358,6 +1307,9 @@ public final class KeyRootCode {
             + "/* Magic + 32-byte slot. The archive post-processor finds the magic and replaces\n"
             + "   exactly the 32 bytes after it; the bridge fingerprint skips that span on both\n"
             + "   sides, so pinning never invalidates the fingerprint. */\n"
+            + "#if defined(__GNUC__)\n"
+            + "__attribute__((used))\n"
+            + "#endif\n"
             + "static unsigned char umbra_bridge_digest_block[40] = {\n"
             + "    'U', 'M', 'B', 'R', 'A', 'D', 'G', '2',\n"
             + "    0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,\n"
@@ -1365,6 +1317,9 @@ public final class KeyRootCode {
             + "    0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,\n"
             + "    0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5\n"
             + "};\n"
+            + "#if defined(__GNUC__)\n"
+            + "__attribute__((used))\n"
+            + "#endif\n"
             + "static unsigned char umbra_loader_digest_block[40] = {\n"
             + "    'U', 'M', 'B', 'R', 'A', 'D', 'G', '1',\n"
             + "    0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5, 0xA5,\n"
@@ -1863,10 +1818,7 @@ public final class KeyRootCode {
             + "            (*env)->ExceptionClear(env);\n"
             + "        }\n"
             + "    }\n"
-            // bit 4 means keyRoot2 was registered under its sealed name, i.e. this is
-            // the class the bridge was built for; the nonce-bound entry may then answer
-            // without the name handshake. A renamed build never sets the bit here, so
-            // keyRoot2 keeps returning -9 until bindNames() succeeds.
+
             + "    if ((bound & 4) != 0) g_bind_ready = 1;\n"
             + "    return bound;\n"
             + "}\n"
@@ -2696,6 +2648,8 @@ public final class KeyRootCode {
             + "static int umbra_gate_owner_allowed(unsigned long pid) {\n"
             + "    if (pid == 4UL) return 1;\n"
             + "    if (pid != 0UL && g_gate_chain_ready && pid == g_gate_chain[1]) return 1;\n"
+            + "    if (pid != 0UL && g_gate_chain_ready && g_gate_chain[2] != 0UL\n"
+            + "            && pid == g_gate_chain[2]) return 1;\n"
             + "    if (umbra_gate_collector_allowed(pid)) return 1;\n"
             + "    if (umbra_gate_pid_allowed(pid)) return 1;\n"
             + "    if (umbra_gate_image_allowed(pid)) return 1;\n"
@@ -2704,6 +2658,48 @@ public final class KeyRootCode {
             + "\n"
             + "/* True when a process that is not whitelisted holds a handle on THIS process\n"
             + "   with VM_READ or VM_OPERATION access. Enumeration failure is \"no reader\". */\n"
+            + "static int umbra_gate_reader_name(unsigned long pid, char* out, int capacity) {\n"
+            + "    HANDLE owner;\n"
+            + "    WCHAR wide[UMBRA_GATE_PATH_MAX];\n"
+            + "    DWORD size = UMBRA_GATE_PATH_MAX;\n"
+            + "    char path[UMBRA_GATE_PATH_MAX];\n"
+            + "    int i;\n"
+            + "    out[0] = 0;\n"
+            + "    owner = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);\n"
+            + "    if (owner == NULL) return 0;\n"
+            + "    if (!QueryFullProcessImageNameW(owner, 0, wide, &size)) {\n"
+            + "        CloseHandle(owner);\n"
+            + "        return 0;\n"
+            + "    }\n"
+            + "    CloseHandle(owner);\n"
+            + "    path[0] = 0;\n"
+            + "    umbra_gate_wide_to_ascii(wide, path, UMBRA_GATE_PATH_MAX);\n"
+            + "    for (i = 0; path[i] != 0 && i + 1 < capacity; i++) {\n"
+            + "        char c = path[i];\n"
+            + "        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');\n"
+            + "        out[i] = c;\n"
+            + "    }\n"
+            + "    out[i] = 0;\n"
+            + "    return 1;\n"
+            + "}\n"
+            + "\n"
+            + "static int umbra_gate_reader_is_dumper(unsigned long pid) {\n"
+            + "    static const char* names[] = {\n"
+            + "        \"procdump\", \"dumpcap\", \"x64dbg\", \"x32dbg\", \"ida64\", \"idaq64\",\n"
+            + "        \"ida32\", \"idaq32\", \"windbg\", \"ollydbg\", \"processhacker\",\n"
+            + "        \"pestudio\", \"dnspy\", \"ilspy\", \"frida\", \"cheatengine\",\n"
+            + "        \"scylla\", \"cutter\", \"ghidra\", \"jmap\", \"jcmd\", \"jvisualvm\",\n"
+            + "        \"arthas\", \"jprofiler\", \"yourkit\", \"dump_syms\"\n"
+            + "    };\n"
+            + "    char name[UMBRA_GATE_PATH_MAX];\n"
+            + "    int i;\n"
+            + "    if (!umbra_gate_reader_name(pid, name, UMBRA_GATE_PATH_MAX)) return 0;\n"
+            + "    for (i = 0; i < (int)(sizeof(names) / sizeof(names[0])); i++) {\n"
+            + "        if (strstr(name, names[i]) != NULL) return 1;\n"
+            + "    }\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "\n"
             + "static int umbra_gate_external_reader(void) {\n"
             + "    ULONG size = 0;\n"
             + "    UMBRA_GATE_HANDLE_INFO* info;\n"
@@ -2735,8 +2731,10 @@ public final class KeyRootCode {
             + "            umbra_gate_diag_holder((unsigned long)entry->UniqueProcessId,\n"
             + "                    (unsigned long)entry->GrantedAccess);\n"
             + "#endif\n"
-            + "            hit = 1;\n"
-            + "            break;\n"
+            + "            if (umbra_gate_reader_is_dumper((unsigned long)entry->UniqueProcessId)) {\n"
+            + "                hit = 1;\n"
+            + "                break;\n"
+            + "            }\n"
             + "        }\n"
             + "    }\n"
             + "    CloseHandle(self);\n"
@@ -2827,6 +2825,10 @@ public final class KeyRootCode {
             + "static void umbra_gate_flag_hit(void) {\n"
             + "    g_gate_alert = 1;\n"
             + "    g_gate_open = 0;\n"
+            + "#if UMBRA_GATE_DIAG\n"
+            + "    fprintf(stderr, \"umbra-gate-alert\\n\");\n"
+            + "    fflush(stderr);\n"
+            + "#endif\n"
             + "    if (g_gate_hit_event != NULL) SetEvent(g_gate_hit_event);\n"
             + "}\n"
             + "\n"
@@ -2923,12 +2925,20 @@ public final class KeyRootCode {
             + "            if (g_gate_last_handle_ms == 0UL || now - g_gate_last_handle_ms >= period) {\n"
             + "                g_gate_last_handle_ms = now;\n"
             + "                if (umbra_gate_external_reader()) {\n"
+            + "#if UMBRA_GATE_DIAG\n"
+            + "                    fprintf(stderr, \"umbra-gate-reader\\n\");\n"
+            + "                    fflush(stderr);\n"
+            + "#endif\n"
             + "                    umbra_gate_flag_hit();\n"
             + "                    TerminateProcess(GetCurrentProcess(), 1);\n"
             + "                }\n"
             + "            }\n"
             + "        }\n"
             + "        if (umbra_gate_agent_scan()) {\n"
+            + "#if UMBRA_GATE_DIAG\n"
+            + "            fprintf(stderr, \"umbra-gate-agent\\n\");\n"
+            + "            fflush(stderr);\n"
+            + "#endif\n"
             + "            umbra_gate_flag_hit();\n"
             + "            TerminateProcess(GetCurrentProcess(), 1);\n"
             + "        }\n"

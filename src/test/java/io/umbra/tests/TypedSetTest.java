@@ -17,17 +17,6 @@ import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Checks that {@code --set <typed section>.*} reaches the typed configuration
- * sections instead of only landing in the generic option map.
- *
- * <p>The engine reads the typed sections ({@code renamer()}, {@code flow()}, ...)
- * while {@code --set} writes the option map, so the CLI translates the typed keys
- * during its own assembly ({@link UmbraConfig#applyTypedOverrides}). The order is
- * preset &lt; {@code --set} &lt; explicit switches, and a derived configuration
- * (nocturne's exclusive mode) must still be able to tighten a section afterwards —
- * that last part is why the translation is not part of the constructor.</p>
- */
 public final class TypedSetTest {
 
     private static int checks;
@@ -144,8 +133,7 @@ public final class TypedSetTest {
                     "io.umbra.cli.Main",
                     "-i", demo.toString(),
                     "-o", kept.toString(),
-                    "--set", "renamer.enabled=false",
-                    "--seed", "4242");
+                    "--set", "renamer.enabled=false");
             check(Files.exists(kept), "CLI wrote the protected jar: " + tail(cliOut));
             check(entries(kept).contains("demo/Main.class"),
                     "--set renamer.enabled=false keeps the original class names");
@@ -156,8 +144,7 @@ public final class TypedSetTest {
             runIn(dir, javaBinary(), "-cp", absoluteClasspath(),
                     "io.umbra.cli.Main",
                     "-i", demo.toString(),
-                    "-o", renamed.toString(),
-                    "--seed", "4242");
+                    "-o", renamed.toString());
             check(!entries(renamed).contains("demo/Main.class"),
                     "default protection still renames classes (control case)");
         } finally {
@@ -177,8 +164,7 @@ public final class TypedSetTest {
             Path presetMapping = dir.resolve("preset-mapping.txt");
             runIn(dir, javaBinary(), "-cp", absoluteClasspath(), "io.umbra.cli.Main",
                     "-i", demo.toString(), "-o", dir.resolve("preset-only.jar").toString(),
-                    "--preset", "maximum", "--mapping", presetMapping.toString(),
-                    "--seed", "4242");
+                    "--preset", "maximum", "--mapping", presetMapping.toString());
             String flattened = mappingLine(presetMapping, "demo/Main");
             check(flattened != null && !flattened.contains("-> demo/"),
                     "the maximum preset repackages every renamed class (" + flattened + ")");
@@ -187,9 +173,9 @@ public final class TypedSetTest {
             runIn(dir, javaBinary(), "-cp", absoluteClasspath(), "io.umbra.cli.Main",
                     "-i", demo.toString(), "-o", dir.resolve("preset-set.jar").toString(),
                     "--preset", "maximum",
+                    "--set", "renamer.strategy=flat",
                     "--set", "renamer.repackage=false",
-                    "--mapping", presetSetMapping.toString(),
-                    "--seed", "4242");
+                    "--mapping", presetSetMapping.toString());
             String keptPackage = mappingLine(presetSetMapping, "demo/Main");
             check(keptPackage != null && keptPackage.contains("-> demo/"),
                     "--set renamer.repackage=false overrides the maximum preset ("
@@ -198,20 +184,19 @@ public final class TypedSetTest {
             String flowOn = runIn(dir, javaBinary(), "-cp", absoluteClasspath(),
                     "io.umbra.cli.Main", "-i", demo.toString(),
                     "-o", dir.resolve("flow-on.jar").toString(),
-                    "--set", "flowObfuscation.enabled=true", "--seed", "4242");
+                    "--set", "flowObfuscation.enabled=true");
             check(flowOn.contains("flow-obfuscation"),
                     "--set flowObfuscation.enabled=true runs the flow pass");
             String flowSetOff = runIn(dir, javaBinary(), "-cp", absoluteClasspath(),
                     "io.umbra.cli.Main", "-i", demo.toString(),
                     "-o", dir.resolve("flow-set-off.jar").toString(),
-                    "--set", "flowObfuscation.enabled=false", "--seed", "4242");
+                    "--set", "flowObfuscation.enabled=false");
             check(!flowSetOff.contains("flow-obfuscation"),
                     "--set flowObfuscation.enabled=false disables the flow pass");
             String flowNoFlow = runIn(dir, javaBinary(), "-cp", absoluteClasspath(),
                     "io.umbra.cli.Main", "-i", demo.toString(),
                     "-o", dir.resolve("flow-no-flow.jar").toString(),
-                    "--no-flow", "--set", "flowObfuscation.enabled=true",
-                    "--seed", "4242");
+                    "--no-flow", "--set", "flowObfuscation.enabled=true");
             check(!flowNoFlow.contains("flow-obfuscation"),
                     "--no-flow wins over --set flowObfuscation.enabled=true");
 

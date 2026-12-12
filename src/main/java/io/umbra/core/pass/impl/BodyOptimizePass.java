@@ -11,30 +11,13 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/**
- * Body-level cleanup: dead code, repeated int constants and write-only locals.
- *
- * <p>This is the Umbra port of aidsfuscator's {@code DeadCodeCleanTransformer},
- * {@code IntegerReuseOptimizationPass} and
- * {@code UnusedLocalVariableCleanTransformer}: three size optimisations that must
- * run after every pass which inserts code, because they remove what those passes
- * leave behind. Unlike the donor's unused-local cleaner this port never treats a
- * field access as inherently unremovable; the donor compared the field owner with
- * the method name, which always differs, and therefore never removed anything
- * behind a field access. Here the removal test is about the producer
- * instruction's side effects alone.</p>
- *
- * <p>Every method is transformed on a copy and only committed when
- * {@link MethodGate} verifies it, so a method this pass cannot handle keeps its
- * original bytes.</p>
- */
 public final class BodyOptimizePass implements Pass {
 
     private static final String PREFIX = "bodyOptimize.";
 
     @Override
     public String name() {
-        return "body-optimize";
+        return "body-normalization";
     }
 
     @Override

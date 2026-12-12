@@ -2,7 +2,6 @@ package io.umbra.core.jni.payload;
 
 import java.util.Arrays;
 
-/** Low/mid/high length coder tables (3 + 3 + 8 bits) with LZMA's 1024 start. */
 abstract class LengthModel {
 
     final short[] choice = new short[2];

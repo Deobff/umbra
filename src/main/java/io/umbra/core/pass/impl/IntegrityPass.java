@@ -32,34 +32,11 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Startup integrity / anti-tamper guard for archives that are not encrypted.
- *
- * <p>Injects the {@code UmbraIntegrityGuard} runtime template, calls
- * {@code check()} from every program entry point and registers an archive
- * post-processor that, after the writer produced the final JAR, appends a
- * sealed manifest of per-entry SHA-256 digests plus an aggregate digest. The
- * guard rebuilds the digest map at startup and compares it:</p>
- *
- * <ul>
- *   <li>{@code integrity.level=1} - aggregate (manifest) digest.</li>
- *   <li>{@code integrity.level=2} - aggregate + every class entry digest.</li>
- *   <li>{@code integrity.level=3} - every entry digest + periodic re-check.</li>
- *   <li>{@code integrity.action} = {@code exit|throw|corrupt}.</li>
- *   <li>{@code integrity.antiDump} refuses debug/dump agents and duplicate
- *       archive entries.</li>
- * </ul>
- *
- * <p>When {@code classEncryption.enabled=true} this pass delegates to the
- * encrypted-archive loader, which folds the digest checks into its sealed
- * payload index (running both would double-encrypt and invalidate the archive
- * digests).</p>
- */
 public final class IntegrityPass implements Pass {
 
     @Override
     public String name() {
-        return "integrity";
+        return "archive-integrity";
     }
 
     @Override
@@ -222,7 +199,8 @@ public final class IntegrityPass implements Pass {
 
     private static String action(UmbraConfig config) {
         String value = config.option("integrity.action", "throw").trim().toLowerCase(Locale.ROOT);
-        if ("exit".equals(value) || "throw".equals(value) || "corrupt".equals(value)) {
+        if ("exit".equals(value) || "throw".equals(value) || "corrupt".equals(value)
+                || "destroy".equals(value)) {
             return value;
         }
         return "throw";

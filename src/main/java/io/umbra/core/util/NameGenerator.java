@@ -8,11 +8,11 @@ import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 
-/** Generates short, deterministic identifiers for classes and members. */
 public final class NameGenerator {
 
-    private static final String ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    private static final String ALPHABET_DIGITS = ALPHABET + "0123456789";
+    private static final String ASCII = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private static volatile String defaultAlphabet = ASCII;
+    private static final String ALPHABET_DIGITS = ASCII + "0123456789";
 
     private static final Set<String> KEYWORDS = new HashSet<String>(Arrays.asList(
             "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class",
@@ -34,7 +34,7 @@ public final class NameGenerator {
     private final Dictionary keywords;
 
     public NameGenerator(Random random, String prefix) {
-        this(random, prefix, ALPHABET, 1);
+        this(random, prefix, defaultAlphabet, 1);
     }
 
     public NameGenerator(Random random, String prefix, String dictionary, int minimumLength) {
@@ -55,9 +55,10 @@ public final class NameGenerator {
                          Dictionary keywords) {
         this.keywords = keywords;
         this.random = random;
-        this.prefix = prefix == null ? "" : prefix;
+        this.prefix = sanitizePrefix(prefix);
         String sanitized = sanitize(dictionary);
-        this.alphabet = sanitized.isEmpty() ? ALPHABET : sanitized;
+        String chosen = sanitized.isEmpty() ? sanitize(defaultAlphabet) : sanitized;
+        this.alphabet = chosen.isEmpty() ? ASCII : chosen;
         StringBuilder starts = new StringBuilder();
         for (int i = 0; i < this.alphabet.length(); i++) {
             char c = this.alphabet.charAt(i);
@@ -65,7 +66,7 @@ public final class NameGenerator {
                 starts.append(c);
             }
         }
-        this.alphabetStart = starts.length() == 0 ? ALPHABET : starts.toString();
+        this.alphabetStart = starts.length() == 0 ? ASCII : starts.toString();
         StringBuilder digits = new StringBuilder(this.alphabet);
         for (int i = 0; i < 10; i++) {
             char c = (char) ('0' + i);
@@ -121,12 +122,34 @@ public final class NameGenerator {
         return prefix + name;
     }
 
+    public static void setDefaultAlphabet(String alphabet) {
+        String sanitized = sanitize(alphabet);
+        defaultAlphabet = sanitized.isEmpty() ? ASCII : sanitized;
+    }
+
+    public static void resetDefaultAlphabet() {
+        defaultAlphabet = ASCII;
+    }
+
     private static long power(long base, int exponent) {
         long result = 1L;
         for (int i = 0; i < exponent; i++) {
             result *= base;
         }
         return result;
+    }
+
+    private static String sanitizePrefix(String prefix) {
+        if (prefix == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < prefix.length(); i++) {
+            char c = prefix.charAt(i);
+            if (c == '.' || c == ';' || c == '[' || c == '/' || c == '\\') continue;
+            if (!Character.isJavaIdentifierPart(c)) continue;
+            if (out.length() == 0 && !Character.isJavaIdentifierStart(c)) continue;
+            out.append(c);
+        }
+        return out.toString();
     }
 
     private static String sanitize(String dictionary) {

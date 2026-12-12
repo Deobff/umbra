@@ -41,17 +41,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Tests for the opaque-predicate pass (the reference implementation port).
- *
- * <p>Synthesises six methods - arithmetic, if/else, loop, try/catch, table
- * switch, early return - and, for every renderer x seed combination, runs the
- * pass, verifies the produced class with {@link CheckClassAdapter}, defines it
- * in a real JVM and compares every result with a plain Java reference. Then it
- * checks the statistics, the determinism of a repeated run, and the two
- * rollback paths (a JSR/RET method that makes the class unserializable, and a
- * method over the block budget).</p>
- */
 public final class OpaqueTest {
 
     private static final String TARGET = "test/OpaqueTarget";
@@ -103,7 +92,6 @@ public final class OpaqueTest {
         watchdog.start();
     }
 
-    /** The pass has to be opt-in: nothing may change unless the option asks for it. */
     private static void testOptIn() throws Exception {
         ClassNode node = target();
         byte[] original = serialize(node);
@@ -116,7 +104,6 @@ public final class OpaqueTest {
         check("opaque".equals(pass.name()), "opaque pass name");
     }
 
-    /** Untransformed class first, then the transformed one, both against the reference. */
     private static void testBaseline() throws Exception {
         ClassNode node = target();
         byte[] original = serialize(node);
@@ -132,7 +119,6 @@ public final class OpaqueTest {
                 "baseline: transformed bytes differ");
     }
 
-    /** Every renderer x seed combination on the six synthetic methods. */
     private static void testCombinations() throws Exception {
         String only = System.getProperty("umbra.opaquetest.only", "");
         for (String renderer : RENDERERS) {
@@ -176,16 +162,13 @@ public final class OpaqueTest {
         check(stat(context, "opaque.skipped.handlers") >= 1,
                 phase + ": the try/catch handler block is skipped on purpose");
 
-        // Structural evidence: the helper (and, for enhanced, the parity fields).
-        // Only the internal seed inlines the XOR; every other seed, and the internal
-        // guard shape regardless of the seed, needs the per-class helper.
         boolean wantsHelper = !"internal".equals(seedName) || "internal".equals(renderer);
         check(helperCount(node) == (wantsHelper ? 1 : 0), phase + ": helper count, got "
                 + helperCount(node) + " in " + describe(node));
         if ("enhanced".equals(seedName)) {
             check(intStaticFields(node) == 2, phase + ": parity field pair materialised");
         }
-        // Guard shapes: internal always calls the helper, exception always registers a handler.
+
         if ("internal".equals(renderer)) {
             check(callsHelper(node), phase + ": internal guards call the helper");
         }
@@ -195,11 +178,10 @@ public final class OpaqueTest {
         if ("switch".equals(renderer)) {
             check(tableSwitchCount(node) > 0, phase + ": switch guards emitted tableswitch");
         }
-        // The rolling state must live in a fresh slot above the original frame.
+
         check(usesExtraLocal(node), phase + ": rolling state uses a new local slot");
     }
 
-    /** Same seed, two runs, byte-identical output. */
     private static void testDeterminism() throws Exception {
         byte[] first = runMixed(4242L);
         byte[] second = runMixed(4242L);
@@ -226,7 +208,6 @@ public final class OpaqueTest {
         return serialize(node, context.hierarchy());
     }
 
-    /** {@code opaque.rate} thins the guards out without breaking anything. */
     private static void testRate() throws Exception {
         ClassNode full = target();
         PassContext fullContext = context(serialize(full), full, 515L, "conditional", "static", null);
@@ -248,7 +229,6 @@ public final class OpaqueTest {
                 "rate40");
     }
 
-    /** {@code opaque.deadCode=false} drops the junk payload but keeps every guard. */
     private static void testDeadCodeFlag() throws Exception {
         ClassNode loud = target();
         PassContext loudContext = context(serialize(loud), loud, 616L, "conditional", "static", null);
@@ -269,7 +249,6 @@ public final class OpaqueTest {
                 "nodead");
     }
 
-    /** With the runtime table switched off every mask becomes a plain constant, and it still runs. */
     private static void testRuntimeTablesOff() throws Exception {
         ClassNode node = target();
         Map<String, String> extra = new HashMap<String, String>();
@@ -283,7 +262,6 @@ public final class OpaqueTest {
         assertBehaviour(verifyAndLoad(serialize(node, context.hierarchy()), "notable"), "notable");
     }
 
-    /** An exhausted {@code opaque.tablePairs} budget degrades to plain constants and is counted. */
     private static void testTableBudget() throws Exception {
         ClassNode node = target();
         Map<String, String> extra = new HashMap<String, String>();
@@ -299,10 +277,6 @@ public final class OpaqueTest {
                 "tablebudget");
     }
 
-    /**
-     * A JSR/RET method cannot be carried through ASM's frame computation, so the
-     * class has to be rolled back as a whole and still write.
-     */
     private static void testRollbackJsr() throws Exception {
         ClassNode node = target();
         node.version = Opcodes.V1_5;
@@ -326,7 +300,6 @@ public final class OpaqueTest {
         check(callInt(type, "tryCatch", 0) == -1, "restored handler still runs");
     }
 
-    /** A method over {@code opaque.maxBlocks} is skipped; its class is kept and works. */
     private static void testBlockBudget() throws Exception {
         ClassNode node = target();
         node.methods.add(chain());
@@ -348,8 +321,6 @@ public final class OpaqueTest {
         }
         check(callInt(type, "chain", 40) == -1, "chain default case after the skip");
     }
-
-    // ---------------------------------------------------------------- reference
 
     private static void assertBehaviour(Class<?> type, String phase) throws Exception {
         int[] left = { 1, 0, -5, Integer.MAX_VALUE, 123456, 7, -1 };
@@ -402,8 +373,6 @@ public final class OpaqueTest {
             default: return -1;
         }
     }
-
-    // ------------------------------------------------------------------- target
 
     private static ClassNode target() {
         ClassNode node = new ClassNode();
@@ -558,7 +527,6 @@ public final class OpaqueTest {
         return method;
     }
 
-    /** {@code wide(a, b) = a * 3 + b}: two long parameters occupying slots 0..3. */
     private static MethodNode wide() {
         MethodNode method = method("wide", "(JJ)J", 4, 4);
         InsnList insns = method.instructions;
@@ -571,7 +539,6 @@ public final class OpaqueTest {
         return method;
     }
 
-    /** {@code chain(i)} = i * 3 for i in 0..39 and -1 otherwise, built from 40 blocks. */
     private static MethodNode chain() {
         MethodNode method = method("chain", "(I)I", 1, 2);
         InsnList insns = method.instructions;
@@ -591,7 +558,6 @@ public final class OpaqueTest {
 
     private static final int chainOriginalSize = 40 * 6 + 2;
 
-    /** A legacy subroutine: illegal for ASM's frame computation, legal for a V1_5 class. */
     private static MethodNode jsrMethod() {
         MethodNode method = method("jsrLike", "()I", 1, 1);
         InsnList insns = method.instructions;
@@ -604,8 +570,6 @@ public final class OpaqueTest {
         insns.add(new VarInsnNode(Opcodes.RET, 0));
         return method;
     }
-
-    // ------------------------------------------------------------------ context
 
     private static PassContext context(byte[] originalBytes, ClassNode node, long seed,
                                        String renderer, String seedName, Map<String, String> extra) {
@@ -647,8 +611,6 @@ public final class OpaqueTest {
             throw new IllegalStateException(failure);
         }
     }
-
-    // ------------------------------------------------------------------ helpers
 
     private static byte[] serialize(ClassNode node) {
         Hierarchy hierarchy = new Hierarchy();
@@ -712,7 +674,6 @@ public final class OpaqueTest {
         return value == null ? 0L : value.longValue();
     }
 
-    /** The generated XOR helper: static, synthetic and {@code (II)I} (the target's own arith is public). */
     private static int helperCount(ClassNode node) {
         int count = 0;
         for (MethodNode method : node.methods) {
@@ -815,7 +776,6 @@ public final class OpaqueTest {
         return count;
     }
 
-    /** {@code arith} only uses slots 0 and 1 before the pass; the state must be above them. */
     private static boolean usesExtraLocal(ClassNode node) {
         for (MethodNode method : node.methods) {
             if (!"arith".equals(method.name)) {

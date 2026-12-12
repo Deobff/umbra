@@ -7,24 +7,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Rewrites an obfuscated stack trace back to the names and line numbers of the
- * original source: every
- * {@code at pkg.Cls.m(File:12)} frame is split into class, method and location,
- * the class name is looked up in the change log, the method name is restored
- * from the member table and the line number is mapped back through the
- * scramble table.
- *
- * <p>Anything the map cannot prove is emitted exactly as it came in: a retrace
- * that guesses is worse than one that leaves a frame alone, and this code runs
- * on stack traces of crashed processes.</p>
- */
 public final class StackTraceRetracer {
 
     private StackTraceRetracer() {
     }
 
-    /** Translates one stack trace text; never throws for unparsable input. */
     public static String retrace(LineMap map, String stackTrace) {
         if (stackTrace == null) {
             return "";
@@ -40,7 +27,6 @@ public final class StackTraceRetracer {
         return out.toString();
     }
 
-    /** Reads both files and returns the translated text. */
     public static String retrace(Path mapFile, Path traceFile) throws IOException {
         LineMap map = LineMap.read(mapFile);
         List<String> lines = Files.readAllLines(traceFile, StandardCharsets.UTF_8);
@@ -81,7 +67,6 @@ public final class StackTraceRetracer {
         String classPart = qualified.substring(0, dot);
         String methodPart = qualified.substring(dot + 1);
 
-        // Frames of named modules look like "java.base/java.lang.String.charAt".
         String modulePrefix = "";
         int slash = classPart.lastIndexOf('/');
         if (slash >= 0) {
@@ -152,7 +137,6 @@ public final class StackTraceRetracer {
         return indent + lead + mapped.replace('/', '.') + (colon < 0 ? "" : body.substring(colon));
     }
 
-    /** Human readable summary used by the CLI. */
     public static String describe(LineMap map) {
         StringBuilder out = new StringBuilder();
         Map<String, String> classes = map.classesNewToOld();

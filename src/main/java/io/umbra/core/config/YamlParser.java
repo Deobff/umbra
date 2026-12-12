@@ -5,15 +5,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Small YAML subset parser used by Umbra's configuration loader.
- *
- * <p>Supported constructs: nested mappings by indentation, block sequences
- * ({@code - item}), inline sequences ({@code [a, b]}), quoted and unquoted
- * scalars, comments introduced by {@code #}, booleans, integers, longs and
- * {@code null}. Anchors, aliases, multi-document streams and block scalars are
- * intentionally not supported.</p>
- */
 public final class YamlParser {
 
     private YamlParser() {

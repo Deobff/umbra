@@ -46,36 +46,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Self test for {@link BranchShapePass} (order 89) and {@link DefinalizePass}
- * (order 39).
- *
- * <p>Plain-main harness, no JUnit: a non-zero exit fails the build.</p>
- *
- * <p>Coverage:</p>
- * <ol>
- *   <li>the sixteen conditional branch opcodes are pinned against
- *       {@link Opcodes} itself (reflection), so a missing or asymmetric inverse
- *       cannot hide behind a hand-written list;</li>
- *   <li>a synthetic class exercising every conditional opcode - including
- *       {@code lcmp}/{@code fcmpl}/{@code fcmpg}/{@code dcmpl}/{@code dcmpg}
- *       feeding {@code IF&lt;cond&gt;} - is negated at rate 100 and every method
- *       result is compared with the untouched baseline over a wide input
- *       table;</li>
- *   <li>a {@code tableswitch}, a {@code lookupswitch}, an adjacent
- *       {@code IF_ICMPEQ} chain and the javac if/else chain shape are pushed
- *       through both directions and the switch count is asserted to actually
- *       change;</li>
- *   <li>final class/method/field flags are cleared, a migrated
- *       {@code ConstantValue} still reads back through reflection, and records,
- *       enums, interfaces and module descriptors keep their flags;</li>
- *   <li>same seed, twice, byte for byte;</li>
- *   <li>a method with an unresolvable reference is rejected by the gate while
- *       the class still serialises.</li>
- * </ol>
- * <p>Every transformed class is checked with {@link CheckClassAdapter} and then
- * loaded by a real class loader before it is called.</p>
- */
 public final class BranchTest {
 
     private static final String TARGET = "test/BranchTarget";
@@ -118,8 +88,6 @@ public final class BranchTest {
         System.out.println("BranchTest: " + checks + " checks passed");
     }
 
-    // ------------------------------------------------------------ opcode table
-
     private static void testOpcodeTable() throws Exception {
         Map<Integer, String> declared = new HashMap<Integer, String>();
         for (java.lang.reflect.Field field : Opcodes.class.getFields()) {
@@ -154,8 +122,6 @@ public final class BranchTest {
                     "no inverse for opcode " + opcode);
         }
     }
-
-    // --------------------------------------------------------------- negation
 
     private static void testNegation() throws Exception {
         ClassNode node = target();
@@ -203,8 +169,7 @@ public final class BranchTest {
 
         Class<?> type = load(transformed, TARGET, TARGET_DOTTED);
         compareObservations(baseline, observe(type), "negation");
-        // The pre-super branch had to survive with uninitializedThis carried across
-        // the rewritten edge: constructing proves the verifier accepted it.
+
         type.getDeclaredConstructor(int.class).newInstance(Integer.valueOf(1));
         type.getDeclaredConstructor(int.class).newInstance(Integer.valueOf(0));
         checks++;
@@ -220,8 +185,6 @@ public final class BranchTest {
         check(firstRealFrom(skip) == real.get(3),
                 name + " skip label sits on the original fallthrough");
     }
-
-    // ------------------------------------------------------------ switch to if
 
     private static void testSwitchToIf() throws Exception {
         ClassNode node = target();
@@ -250,8 +213,6 @@ public final class BranchTest {
                         + countOpcode(transformed, Opcodes.IF_ICMPEQ) + " vs " + (before + 9));
         compareObservations(baseline, observe(load(transformed, TARGET, TARGET_DOTTED)), "toIf");
     }
-
-    // ------------------------------------------------------------ if to switch
 
     private static void testIfToSwitch() throws Exception {
         ClassNode node = target();
@@ -287,8 +248,6 @@ public final class BranchTest {
         compareObservations(baseline, observe(load(transformed, TARGET, TARGET_DOTTED)),
                 "toSwitch");
     }
-
-    // -------------------------------------------------------------- definalize
 
     private static void testDefinalize() throws Exception {
         ClassNode node = finalTarget();
@@ -384,8 +343,6 @@ public final class BranchTest {
                         + stat(context, "definalize.classes"));
     }
 
-    // ------------------------------------------------------------ determinism
-
     private static void testDeterminism() throws Exception {
         byte[] original = serialize(target());
 
@@ -424,8 +381,6 @@ public final class BranchTest {
                 "definalize is deterministic for a fixed seed");
     }
 
-    // ---------------------------------------------------------- gate rollback
-
     private static void testGateRollback() throws Exception {
         ClassNode target = target();
         ClassNode bogus = bogus();
@@ -450,8 +405,6 @@ public final class BranchTest {
         check(countConditional(bogusBytes) == countConditional(originalBogus),
                 "the untouched class keeps its branch shape");
     }
-
-    // ------------------------------------------------------------- the target
 
     private static ClassNode target() {
         ClassNode node = new ClassNode();
@@ -506,11 +459,6 @@ public final class BranchTest {
         return method;
     }
 
-    /**
-     * A constructor whose branch sits in the window before {@code super()}.
-     * javac never emits this, but obfuscated input does, and it is the case where
-     * a rewritten branch has to carry {@code uninitializedThis} across two blocks.
-     */
     private static MethodNode superBranchConstructor(String owner) {
         MethodNode method = new MethodNode(Opcodes.ACC_PUBLIC, "<init>", "(I)V", null, null);
         LabelNode other = new LabelNode();
@@ -880,11 +828,7 @@ public final class BranchTest {
         node.name = BOGUS;
         node.superName = "java/lang/Object";
         node.methods.add(constructor(BOGUS));
-        // A switch-arm that returns an int where the method declares an object:
-        // ASM's frame computation does not type-check so the class still writes,
-        // but the verifier rejects it and MethodGate must drop the method.
-        // (A merely unresolvable reference would NOT do: the JVM verifier tolerates
-        // missing classes, which is exactly why MethodGate has that tolerance flag.)
+
         MethodNode method = staticMethod("broken", "(I)Ljava/lang/Object;");
         LabelNode yes = new LabelNode();
         method.instructions.add(new VarInsnNode(Opcodes.ILOAD, 0));
@@ -1014,8 +958,6 @@ public final class BranchTest {
         node.superName = "java/lang/Object";
         return node;
     }
-
-    // ---------------------------------------------------------------- helpers
 
     private static MethodNode staticMethod(String name, String desc) {
         return new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, name, desc, null, null);

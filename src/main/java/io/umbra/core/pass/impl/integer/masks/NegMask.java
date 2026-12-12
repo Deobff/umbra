@@ -6,14 +6,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * {@code -num}.
- *
- * <p>Port of {@code polymorph/semi/impl/NegMask.java}: the mask carries no
- * operand and {@code insns()} is a bare {@code INEG}. The inverse is
- * {@code -num} as well (negation is its own inverse), which the donor leaves to
- * the base class; is the only operand-free member of the family set.</p>
- */
 public final class NegMask extends IntMask<NegMask> {
     @Override
     public int apply(int num) {

@@ -2,13 +2,6 @@ package io.umbra.core.jni.payload;
 
 import java.util.Arrays;
 
-/**
- * Probability tables of the LZMA model (12 states, 16 position states per
- * {@code pb}, 4 distance slots) with the LZMA initial value 1024.
- *
- * <p>Ported verbatim from the reference implementation's {@code LzmaState}; the
- * table shapes are fixed by the LZMA bitstream format.</p>
- */
 abstract class LzmaState {
 
     final int posMask;

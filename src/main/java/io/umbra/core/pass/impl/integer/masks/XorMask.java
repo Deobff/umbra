@@ -6,12 +6,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * {@code num ^ value}.
- *
- * <p>Port of {@code polymorph/semi/impl/XorMask.java}: the inverse is the mask
- * itself, and {@code insns()} is {@code push(value); IXOR}.</p>
- */
 public final class XorMask extends IntMask<XorMask> {
     @Override
     public int apply(int num) {

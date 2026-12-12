@@ -6,13 +6,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * {@code num >>> value}.
- *
- * <p>Port of {@code polymorph/semi/impl/UShiftRightMask.java}: a logical right
- * shift drops the low bits, so {@code applyInverse} is missing on purpose.
- * {@code insns()} is {@code push(value); IUSHR}.</p>
- */
 public final class UShiftRightMask extends IntMask<UShiftRightMask> {
     @Override
     public int apply(int num) {

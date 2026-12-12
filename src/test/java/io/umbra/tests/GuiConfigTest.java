@@ -11,11 +11,6 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Self-test for the desktop GUI's configuration logic: output-path defaults,
- * validation, the 3.0 advanced options, mapping-file resolution and the YAML
- * round trip the GUI's Save/Load actions rely on.
- */
 public final class GuiConfigTest {
 
     private static int checks;
@@ -26,7 +21,7 @@ public final class GuiConfigTest {
     public static void main(String[] args) throws Exception {
         Path dir = Files.createTempDirectory("umbra-gui-test-");
         try {
-            check("3.4.1".equals(GuiConfig.VERSION), "GUI version is 3.4.1");
+            check("3.4.2".equals(GuiConfig.VERSION), "GUI version is 3.4.2");
 
             Path input = dir.resolve("app.jar");
             Files.write(input, new byte[0]);
@@ -60,10 +55,10 @@ public final class GuiConfigTest {
             options.put("nocturne.enabled", "true");
             options.put("minecraft.enabled", "false");
 
-            UmbraConfig config = GuiConfig.build(input, output, 4242L, options, dir);
+            UmbraConfig config = GuiConfig.build(input, output, options, dir);
             check(config.input().equals(input), "input propagated");
             check(config.output().equals(output), "output propagated");
-            check(config.seed() == 4242L, "seed propagated");
+            check(config.seed() != 0, "a build draws an internal seed");
             check("3".equals(config.option("decompilerNoise.level", "")), "noise level propagated");
             check("true".equals(config.option("classEncryption.enabled", "")), "class encryption propagated");
             check("true".equals(config.option("classEncryption.resources", "")), "resource encryption propagated");
@@ -80,7 +75,7 @@ public final class GuiConfigTest {
             Map<String, String> keepOptions = new LinkedHashMap<String, String>();
             keepOptions.put("keepPublicApi", "true");
             keepOptions.put("antiDebug.level", "0");
-            UmbraConfig keep = GuiConfig.build(input, keepOutput, 1L, keepOptions, dir);
+            UmbraConfig keep = GuiConfig.build(input, keepOutput, keepOptions, dir);
             check(keep.keepPublicApi(), "keep public API propagated");
             check(!keep.antiDebug(), "anti-debug disabled at level 0");
             check("0".equals(keep.option("antiDebug.level", "")), "level 0 stored");
@@ -115,7 +110,7 @@ public final class GuiConfigTest {
             explicit.put("string.engine", "rc4");
             explicit.put("flow.aggressive", "true");
             UmbraConfig explicitConfig = GuiConfig.build(input, dir.resolve("explicit.jar"),
-                    7L, explicit, dir);
+                    explicit, dir);
             check("true".equals(explicitConfig.option("typeConfusion.enabled", "")),
                     "explicit optional pass enabled");
             check("false".equals(explicitConfig.option("layout.springBoot", "")),
@@ -127,7 +122,7 @@ public final class GuiConfigTest {
             check("true".equals(explicitConfig.option("flow.aggressive", "")),
                     "explicit aggressive flow respected");
 
-            UmbraConfig dirMapping = GuiConfig.build(input, dir.resolve("m.jar"), 1L,
+            UmbraConfig dirMapping = GuiConfig.build(input, dir.resolve("m.jar"),
                     new LinkedHashMap<String, String>(), dir);
             check(dirMapping.mapping().file().equals(
                             dir.resolve("umbra-mapping.txt").toAbsolutePath().toString()),
@@ -135,7 +130,7 @@ public final class GuiConfigTest {
             check(dirMapping.renamer().mappingFile().equals(dirMapping.mapping().file()),
                     "renamer and mapping sections agree");
             Path mappingFile = dir.resolve("stable-mapping.txt");
-            UmbraConfig fileMapping = GuiConfig.build(input, dir.resolve("m2.jar"), 1L,
+            UmbraConfig fileMapping = GuiConfig.build(input, dir.resolve("m2.jar"),
                     new LinkedHashMap<String, String>(), mappingFile);
             check(fileMapping.mapping().file().equals(mappingFile.toAbsolutePath().toString()),
                     "explicit mapping file used verbatim");
@@ -146,7 +141,8 @@ public final class GuiConfigTest {
             Path yamlFile = dir.resolve("gui.yml");
             Files.write(yamlFile, yaml.getBytes(StandardCharsets.UTF_8));
             UmbraConfig reloaded = ConfigLoader.load(yamlFile);
-            check(reloaded.seed() == 4242L, "YAML round trip keeps the seed");
+            check(!yaml.contains("\nseed:"), "saved YAML carries no seed");
+            check(reloaded.seed() != 0, "a reloaded config draws an internal seed");
             check(reloaded.input().equals(input), "YAML round trip keeps the input");
             check(GuiSwitches.fromConfig(reloaded).equals(GuiSwitches.fromConfig(config)),
                     "toggle states survive the YAML round trip");
@@ -178,7 +174,7 @@ public final class GuiConfigTest {
                             == io.umbra.gui.GuiModeOptions.allSpecs().size()
                             - io.umbra.gui.GuiModeOptions.uiOnlyIds().size(),
                     "every non-UI mode option has an engine key");
-            check(!io.umbra.gui.GuiModeOptions.optionKeys().contains("gui.seed"),
+            check(!io.umbra.gui.GuiModeOptions.optionKeys().contains("gui.mapping"),
                     "UI-only controls never become engine options");
             check("true".equals(io.umbra.gui.GuiModeOptions.defaults("Maximum")
                             .get("typeConfusion.enabled")),
@@ -202,7 +198,7 @@ public final class GuiConfigTest {
             detailed.put("antiLlm.decoyMethodsPerClass", "6");
             detailed.put("antiLlm.wrapperLayers", "3");
             UmbraConfig detailedConfig = GuiConfig.build(input,
-                    dir.resolve("mode.jar"), 99L, detailed, dir);
+                    dir.resolve("mode.jar"), detailed, dir);
             check(!detailedConfig.renamer().renameClasses(),
                     "renamer.renameClasses comes from the detailed option");
             check(!detailedConfig.renamer().renameMethods(),

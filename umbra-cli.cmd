@@ -1,8 +1,4 @@
 @echo off
-rem Command-line launcher for Umbra.
-rem Usage examples:
-rem   umbra-cli.cmd -i app.jar -o app-obf.jar --flatten --virtualize --verify
-rem   umbra-cli.cmd -c umbra.example.yml
 setlocal
 set "ROOT=%~dp0"
 if not exist "%ROOT%dist\umbra.jar" (

@@ -6,13 +6,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * {@code num & value}.
- *
- * <p>Port of {@code polymorph/semi/impl/AndMask.java}: AND only clears bits, so
- * {@code applyInverse} is missing on purpose. {@code insns()} is
- * {@code push(value); IAND}.</p>
- */
 public final class AndMask extends IntMask<AndMask> {
     @Override
     public int apply(int num) {

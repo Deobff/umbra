@@ -18,31 +18,11 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.List;
 
-/**
- * Builds the strict salt dispatcher class of the reference implementation.
- *
- * <p>The generated class owns two {@code Map} fields and answers a salt lookup for
- * the class that is <em>currently initialising</em>:</p>
- *
- * <ul>
- *   <li>{@code classValues}: {@code FNV1a(dottedName)} of the salted class to
- *       {@code saltValue ^ fakeValue};</li>
- *   <li>{@code initializedValues}: {@code FNV1a(callerName)} to the salt of the
- *       caller that has already run its own store, so the ordered variant can
- *       cancel a chain of initialisers.</li>
- * </ul>
- *
- * <p>Both retrievers walk {@code new Throwable().getStackTrace()[2]} to recover
- * the initialising class, so the value a class receives depends on the call
- * chain rather than on a constant in its own bytecode. Every identifier is
- * generated, so the class carries no recognisable string.</p>
- */
 public final class SaltDispatcher implements Opcodes {
 
     private SaltDispatcher() {
     }
 
-    /** The dispatcher class, fully populated but not yet verified or registered. */
     public static ClassNode build(List<SaltPlan.ClassSalt> salts, SaltPlan.DispatcherNames names) {
         ClassNode node = new ClassNode();
         node.version = V1_8;
@@ -60,7 +40,6 @@ public final class SaltDispatcher implements Opcodes {
         return node;
     }
 
-    /** {@code private static long hasher(String s)}: FNV-1a over the UTF-16 code units. */
     private static MethodNode hasher(SaltPlan.DispatcherNames names) {
         MethodNode method = new MethodNode(ACC_PRIVATE | ACC_STATIC, names.hasher,
                 "(L" + SaltCode.STRING_NAME + ";)J", null, null);
@@ -97,11 +76,6 @@ public final class SaltDispatcher implements Opcodes {
         return method;
     }
 
-    /**
-     * {@code private static void <init>Values()}: fills {@code classValues} with
-     * {@code salt ^ fake} per salted class. The dispatcher never touches the salted
-     * classes' own constant pools, so it cannot trigger their initialisation.
-     */
     private static MethodNode initValues(SaltPlan.DispatcherNames names, List<SaltPlan.ClassSalt> salts) {
         MethodNode method = new MethodNode(ACC_PRIVATE | ACC_STATIC, names.initValues, "()V", null, null);
         InsnList code = method.instructions;
@@ -126,12 +100,6 @@ public final class SaltDispatcher implements Opcodes {
         return method;
     }
 
-    /**
-     * {@code public static int retrieve(Object, int)}: {@code classValues[name] ^ n},
-     * also publishing the result under the <em>caller</em> class name so a chained
-     * initialiser can cancel it again (this mirrors the reference implementation,
-     * including its {@code initializedValues.put} side effect).
-     */
     private static MethodNode retrieve(SaltPlan.DispatcherNames names) {
         MethodNode method = new MethodNode(ACC_PUBLIC | ACC_STATIC, names.retrieve,
                 SaltCode.RETRIEVE_DESC, null, null);
@@ -150,8 +118,7 @@ public final class SaltDispatcher implements Opcodes {
         code.add(new MethodInsnNode(INVOKEVIRTUAL, SaltCode.INT_NAME, "intValue", "()I", false));
         code.add(new VarInsnNode(ILOAD, 1));
         code.add(new InsnNode(IXOR));
-        // Keep the resolved value on the stack while publishing it for chained
-        // initialisers: dup; Integer.valueOf; <key>; swap; map; dup_x2; pop; put; pop
+
         code.add(new InsnNode(DUP));
         code.add(new MethodInsnNode(INVOKESTATIC, SaltCode.INT_NAME, "valueOf",
                 "(I)L" + SaltCode.INT_NAME + ";", false));
@@ -176,12 +143,6 @@ public final class SaltDispatcher implements Opcodes {
         return method;
     }
 
-    /**
-     * {@code public static int retrieveOrdered(Object, int)}: the reference variant
-     * for a class that has a known first initialiser. When the {@code <clinit>} that
-     * triggered the lookup belongs to a {@code java.*} class (frame 2), frame 7 is
-     * used instead so the real initialiser is recovered.
-     */
     private static MethodNode retrieveOrdered(SaltPlan.DispatcherNames names) {
         MethodNode method = new MethodNode(ACC_PUBLIC | ACC_STATIC, names.retrieveOrdered,
                 SaltCode.RETRIEVE_DESC, null, null);
@@ -275,7 +236,6 @@ public final class SaltDispatcher implements Opcodes {
         return method;
     }
 
-    /** {@code <clinit>}: publish both maps, then fill the class-value map. */
     private static MethodNode clinit(SaltPlan.DispatcherNames names) {
         MethodNode method = new MethodNode(ACC_STATIC, "<clinit>", "()V", null, null);
         InsnList code = method.instructions;

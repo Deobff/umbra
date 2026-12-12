@@ -8,28 +8,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Rewrites class names in a JAR manifest while keeping unrelated attributes and
- * per-entry sections intact.
- *
- * <p>Covered attributes:</p>
- *
- * <ul>
- *   <li>class attributes: {@code Main-Class}, {@code Start-Class},
- *       {@code Premain-Class}, {@code Agent-Class}, {@code Launcher-Agent-Class},
- *       {@code Bundle-Activator}, {@code Rsrc-Main-Class};</li>
- *   <li>OSGi package headers: {@code Export-Package}, {@code Import-Package},
- *       {@code Private-Package}, {@code DynamicImport-Package};</li>
- *   <li>capability headers ({@code Provide-Capability}, {@code Require-Capability});</li>
- *   <li>JPMS agent options: {@code Add-Exports}, {@code Add-Opens};</li>
- *   <li>{@code Multi-Release} for preserve/flatten mode;</li>
- *   <li>signature metadata is always removed (output is unsigned).</li>
- * </ul>
- *
- * <p>{@code Class-Path}, {@code Automatic-Module-Name} and
- * {@code Bundle-ClassPath} do not contain binary class names, so they are left
- * untouched (all referenced entries keep their names).</p>
- */
 public final class ManifestRewriter {
 
     public static final String MANIFEST_ENTRY = "META-INF/MANIFEST.MF";

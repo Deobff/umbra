@@ -6,20 +6,6 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 
-/**
- * Invokedynamic bootstrap for guard entry-point checks.
- *
- * <p>Program classes used to reach a guard with a plain {@code invokestatic
- * guard.check()}, which put the guard class in the method body and made the
- * instrumentation obvious to {@code javap -c}. The call site is now an
- * {@code invokedynamic}: this bootstrap resolves {@code check()} once while the
- * site is linked and returns a constant call site, so the method body carries no
- * direct reference to the guard.</p>
- *
- * <p>The owning class is passed as the bootstrap argument and resolved with
- * {@code initialize=false}, so linking the call site does not run the guard's
- * static initializer earlier than the call itself would.</p>
- */
 public final class UmbraGuardCall {
 
     private UmbraGuardCall() {

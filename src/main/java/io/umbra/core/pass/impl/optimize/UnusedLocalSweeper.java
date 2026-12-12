@@ -18,21 +18,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Deletes stores into locals that are never read.
- *
- * <p>A store is only removed together with the instruction that produced its
- * value, and only when that producer is side-effect free and cannot be the entry
- * point of a jump or handler. Slots that hold parameters, a catch handler's
- * exception, or {@code this} are never considered. A slot only counts as removed
- * when <em>every</em> store into it was deleted.</p>
- */
 public final class UnusedLocalSweeper implements Opcodes {
 
     private UnusedLocalSweeper() {
     }
 
-    /** Returns the number of local slots whose stores were all removed. */
     public static int sweep(MethodNode method) {
         if (method.instructions == null || method.instructions.size() == 0) {
             return 0;

@@ -10,17 +10,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Parsed {@code native.*} options plus the method eligibility filter.
- *
- * <p>Filter entries are glob lists separated by commas, semicolons or
- * whitespace. An entry may be {@code Class}, {@code Class#method} or
- * {@code Class#method#descriptor}; {@code *} matches everything. Class globs use
- * the same syntax as keep rules ({@code **}, {@code *}, {@code ?}) and are
- * matched against the current (possibly renamed) class name as well as the
- * original name recorded by the renamer, so filters written against source names
- * keep working.</p>
- */
 public final class NativeSettings {
 
     private final int maxInstructions;
@@ -38,6 +27,9 @@ public final class NativeSettings {
     private final boolean payload;
     private final boolean classInitializers;
     private final boolean intrinsics;
+    private final boolean constantMask;
+    private final boolean flowNoise;
+    private final boolean stripSymbols;
     private final List<String> targets;
     private final List<Entry> include = new ArrayList<Entry>();
     private final List<Entry> exclude = new ArrayList<Entry>();
@@ -58,6 +50,9 @@ public final class NativeSettings {
         this.payload = config.optionBool("native.payload", true);
         this.classInitializers = config.optionBool("native.clinit", true);
         this.intrinsics = config.optionBool("native.intrinsics", true);
+        this.constantMask = config.optionBool("native.constantMask", true);
+        this.flowNoise = config.optionBool("native.flowNoise", true);
+        this.stripSymbols = config.optionBool("native.stripSymbols", true);
         List<String> resolvedTargets = new ArrayList<String>();
         for (String text : splitList(config.option("native.targets", ""))) {
             resolvedTargets.add(text.toUpperCase(Locale.ROOT));
@@ -106,7 +101,12 @@ public final class NativeSettings {
 
     public boolean intrinsics() { return intrinsics; }
 
-    /** Target names in payload order, e.g. {@code [WINDOWS_X86_64, LINUX_X86_64]}. */
+    public boolean constantMask() { return constantMask; }
+
+    public boolean flowNoise() { return flowNoise; }
+
+    public boolean stripSymbols() { return stripSymbols; }
+
     public List<String> targets() { return targets; }
 
     public boolean accepts(String owner, String originalOwner, String name, String descriptor) {

@@ -43,28 +43,6 @@ import java.util.Map;
 import java.util.Random;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Native anti-tamper / anti-Frida guard pass.
- *
- * <p>Builds (when a C toolchain and JNI headers are available) and injects a
- * small native guard library plus a self-contained Java guard template. The
- * guard covers debugger/JDWP/Frida/instrumentation detection, native library
- * self-integrity (file digest + code prologue hashes for its check/token
- * functions), a keyed {@code token()} challenge and native-method backfill
- * detection (methods Umbra turned native must still be native at runtime).</p>
- *
- * <p>Guard checks run from program entry points ({@code main}), from a
- * synthesized {@code <clinit>} hook of the main class and of every class owning
- * native methods, from a configurable watchdog thread, and - when
- * {@code NativeCodePass} shipped a native library - from every translated native
- * method via the exported {@code umbra_guard_tick} hook that reads the
- * {@code umbra.guard.path} system property.</p>
- *
- * <p>Detection policy: {@code antiDebug.action} = {@code throw} (default),
- * {@code exit}, {@code corrupt} or {@code log}. Without a toolchain the pass
- * degrades to the pure-Java checks (JDWP/agent options, Frida environment
- * markers, {@code /proc} checks on Linux).</p>
- */
 public final class NativeGuardPass implements Pass {
 
     private static final long ZIP_TIME = 315532800000L;
@@ -123,8 +101,8 @@ public final class NativeGuardPass implements Pass {
         List<String> nativeMethods = collectNativeMethods(context.classes());
         Random random = new Random(config.seed() ^ 0x47554152444CL);
         NameGenerator names = new NameGenerator(random, "");
-        String guardName = uniqueName(context.classes(), names, RuntimeNames.path("G"));
-        String watchdogName = uniqueName(context.classes(), names, RuntimeNames.path("W"));
+        String guardName = uniqueName(context.classes(), names, io.umbra.core.util.NativeNames.allocate(context.classes(), config.seed(), "ump-guard"));
+        String watchdogName = uniqueName(context.classes(), names, io.umbra.core.util.NativeNames.allocate(context.classes(), config.seed(), "ump-watchdog"));
 
         String resourceName = "";
         byte[] library = null;
@@ -134,6 +112,7 @@ public final class NativeGuardPass implements Pass {
         String source = "";
         int buildSamples = 0;
         String compiler = NativeCompiler.resolve(config.option("native.compiler", ""), context.log());
+        String guardCompiler = guardCompiler(compiler, context.log());
         long secret = new Random(config.seed() ^ 0x4755415244554CL).nextLong();
         long sampleSeed = new Random(config.seed() ^ 0x53414D504C45534CL).nextLong();
 
@@ -144,7 +123,7 @@ public final class NativeGuardPass implements Pass {
             context.stats().add("otp.native", otpClass == null ? 0 : 1);
         }
         if (compiler != null && NativeCompiler.hasJniHeaders()) {
-            GuardBuild build = buildGuard(context, compiler, guardName, secret, features,
+            GuardBuild build = buildGuard(context, guardCompiler, guardName, secret, features,
                     sampleSeed, otpClass);
             if (build != null) {
                 library = build.library;
@@ -245,7 +224,7 @@ public final class NativeGuardPass implements Pass {
         }
 
         boolean nativeGate = config.optionBool(NATIVE_GATE_OPTION, true);
-        // Seeded so the compiled bridge is byte-identical for the same --seed.
+
         byte[] gateSecret = nativeGate ? KeyRootCode.newGateSecret(config.seed()) : null;
         ClassPool pool = context.classes();
         String loader = findKeyLoader(pool);
@@ -263,13 +242,11 @@ public final class NativeGuardPass implements Pass {
             loaderReplacements.put("@@FP0@@", "100000000000000000000000");
             loaderReplacements.put("@@FP1@@", "20000000000000000000");
             loaderReplacements.put("@@FP2@@", "30000000000000000000");
-            // This loader is the class that *would* load a bundled library; it never
-            // bundles one. Leaving these two markers behind made the class-encryption
-            // placeholder scan abort the whole build ("unreplaced placeholder").
+
             loaderReplacements.put("@@PAYLOAD@@", "0");
             loaderReplacements.put("@@LAYOUT@@", "");
-            loader = TemplateInjector.inject(pool, UmbraNativeLoader.class,
-                    RuntimeNames.path("N"), config.seed(), loaderReplacements);
+            loader = TemplateInjector.injectAscii(pool, UmbraNativeLoader.class,
+                    io.umbra.core.util.NativeNames.allocate(pool, config.seed(), "ump-loader"), config.seed(), loaderReplacements);
             injected = true;
 
             pool.putMeta("native.loader", loader);
@@ -315,10 +292,7 @@ public final class NativeGuardPass implements Pass {
             NativeCompiler.Result result = NativeCompiler.compile(compiler, sourceFile, libraryFile,
                     target, "-s", context.log(), true);
             if (!result.success()) {
-                // A toolchain hiccup (antivirus holding the fresh output, a full temp
-                // directory, a slow machine tripping the compile timeout) used to end
-                // the whole run later in class encryption. One retry removes that
-                // intermittent failure class before it can matter.
+
                 context.log().warn("native-key: the key bridge did not compile on the first "
                         + "attempt (%s); retrying once", result.command());
                 result = NativeCompiler.compile(compiler, sourceFile, libraryFile,
@@ -332,8 +306,7 @@ public final class NativeGuardPass implements Pass {
                 if (output != null && !output.trim().isEmpty()) {
                     context.log().warn("native-key: compiler output: %s", abbreviate(output));
                 }
-                // Remember why, so class encryption can refuse with the real cause
-                // instead of "the native pass was disabled".
+
                 context.stats().text("native.keyBridge.status",
                         "compile failed: " + firstLine(output) + " [" + result.command() + "]");
                 if (injected) {
@@ -386,14 +359,6 @@ public final class NativeGuardPass implements Pass {
         }
     }
 
-    /**
-     * Neutral temp-directory name for the key-bridge build.
-     *
-     * <p>Used to draw from an unseeded {@code SecureRandom}, which made the name
-     * (and, through the leading-zero trim, its length) differ between two builds
-     * with the same seed - one of the sources of the reproducible-build length
-     * jitter. It is now a fixed-width function of the run seed.</p>
-     */
     private static String neutralDirectoryName(long seed) {
         long value = new java.util.Random(seed ^ 0x4E45555452414CL).nextLong()
                 & 0x7FFFFFFFFFFFFFFFL;
@@ -562,6 +527,25 @@ public final class NativeGuardPass implements Pass {
         }
         return count;
     }
+    private static String guardCompiler(String compiler, io.umbra.core.util.Log log) {
+        if (compiler == null || !NativeCompiler.isZig(compiler)) {
+            return compiler;
+        }
+        String classic = NativeCompiler.resolve("gcc", log);
+        if (classic == null) {
+            classic = NativeCompiler.resolve("clang", log);
+        }
+        if (classic == null) {
+            classic = NativeCompiler.resolve("cc", log);
+        }
+        if (classic != null && !NativeCompiler.isZig(classic)) {
+            log.info("native-guard: compiling the guard with %s (zig keeps an extra data literal)",
+                    classic);
+            return classic;
+        }
+        return compiler;
+    }
+
     private static GuardBuild buildGuard(PassContext context, String compiler, String guardName,
                                          long secret, GuardFeatures features, long sampleSeed,
                                          String otpClass) {
@@ -591,7 +575,7 @@ public final class NativeGuardPass implements Pass {
             NativeCompiler.Result result = NativeCompiler.compile(compiler, sourceFile, libraryFile,
                     target, "-s", context.log(), reproducible);
             if (!result.success()) {
-                // See the key bridge above: one retry for a transient toolchain failure.
+
                 context.log().warn("native-guard: the guard library did not compile on the first "
                         + "attempt (%s); retrying once", result.command());
                 result = NativeCompiler.compile(compiler, sourceFile, libraryFile,
@@ -624,7 +608,6 @@ public final class NativeGuardPass implements Pass {
         }
     }
 
-    /** The first meaningful compiler line, for a one-line failure reason. */
     private static String firstLine(String output) {
         if (output == null || output.trim().isEmpty()) {
             return "no compiler output";
@@ -721,7 +704,7 @@ public final class NativeGuardPass implements Pass {
         replacements.put("@@MAIN@@", original.replace('/', '.'));
         try {
             String launcher = TemplateInjector.inject(context.classes(),
-                    UmbraGuardLauncher.class, RuntimeNames.path("L"), context.config().seed(),
+                    UmbraGuardLauncher.class, io.umbra.core.util.NativeNames.allocate(context.classes(), context.config().seed(), "ump-launcher"), context.config().seed(),
                     replacements);
             ClassPool.Resource manifest = context.classes().resource("META-INF/MANIFEST.MF");
             if (manifest != null) {
@@ -823,6 +806,7 @@ public final class NativeGuardPass implements Pass {
 
         TemplateInjector.stripDebugInfo(remapped);
         pool.addGenerated(remapped);
+        pool.markTemplate(remapped.name);
     }
 
     private static void replaceConstants(ClassNode node, Map<String, String> replacements) {

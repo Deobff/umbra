@@ -9,14 +9,6 @@ import org.objectweb.asm.tree.MethodNode;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Default {@link RuleSet} implementation.
- *
- * <p>Built-in keeps cover JDK namespaces, module descriptors, Java
- * serialization hooks, JNI natives, enum synthetic methods and the JVM entry
- * point. User patterns are Ant-style globs; {@code @annotation} entries keep
- * elements carrying the annotation.</p>
- */
 public final class DefaultRuleSet implements RuleSet {
 
     private static final String KEEP_DESC = "Lio/umbra/annotations/Keep;";

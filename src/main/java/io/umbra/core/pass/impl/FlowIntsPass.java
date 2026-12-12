@@ -36,31 +36,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/**
- * Flow integers (aidsfuscator {@code FlowIntsTransformer}).
- *
- * <p>Every method gets one extra {@code int} local that carries a control-flow
- * sensitive state. Constants are no longer pushed directly: a site materialises
- * the constant from the state ({@code (s | seed) ^ delta}), and the state itself
- * is advanced block by block with an affine step
- * ({@code s = s * A + B}). A reader therefore has to reconstruct the whole state
- * history of every path before a single constant collapses, which is exactly the
- * property {@code ConstantValue} scanning, algebraic simplifiers and
- * dead-constant passes do not have.</p>
- *
- * <p>Build-time state assignment lives in {@link FlowStatePlan}: it visits the
- * blocks in reverse post-order, chains a block from its predecessor when the
- * incoming value is unique and re-anchors it when a join disagrees or an
- * exception edge can arrive with an unknown value. Emission lives in
- * {@link FlowIntEmitter}. This class only decides what is eligible, drives
- * {@link MethodGate} (copy - transform - verify - commit) and keeps the books:
- * no method that fails verification is ever committed, and a class that could
- * not keep a single method is rolled back whole so no orphan table field
- * survives.</p>
- *
- * <p>Opt-in: {@code flowInts.enabled} defaults to {@code false}, so an existing
- * build produces byte-identical output until the pass is asked for.</p>
- */
 public final class FlowIntsPass implements Pass {
 
     private static final String OPTION_ENABLED = "flowInts.enabled";
@@ -76,7 +51,6 @@ public final class FlowIntsPass implements Pass {
     private static final String OPTION_TABLE_PAIRS = "flowInts.tablePairs";
     private static final String OPTION_DEBUG_ASSERT = "flowInts.debugAssert";
 
-    /** Build-time settings, resolved once per run. */
     private static final class Settings {
         final int rate;
         final boolean includeLong;
@@ -106,7 +80,6 @@ public final class FlowIntsPass implements Pass {
         }
     }
 
-    /** Per-method result of one transform attempt. */
     private static final class Result {
         int sites;
         int longSites;
@@ -125,7 +98,6 @@ public final class FlowIntsPass implements Pass {
         }
     }
 
-    /** A method as it was before the class transform, for whole-class rollback. */
     private static final class Saved {
         final MethodNode method;
         final List<LocalVariableNode> localVariables;
@@ -156,7 +128,7 @@ public final class FlowIntsPass implements Pass {
 
     @Override
     public String name() {
-        return "flow-ints";
+        return "flow-integers";
     }
 
     @Override
@@ -352,11 +324,6 @@ public final class FlowIntsPass implements Pass {
         return true;
     }
 
-    /**
-     * Rewrites one method copy: state seeds/advances at block heads, then every
-     * eligible constant push. Sites are collected before anything is inserted so
-     * the newly emitted state arithmetic can never be treated as a site.
-     */
     private static Result transform(PassContext context, ClassNode owner, MethodNode method,
                                     Random random, RuntimeTable table, Settings settings) {
         Result result = new Result();
@@ -434,10 +401,7 @@ public final class FlowIntsPass implements Pass {
             }
             AbstractInsnNode anchor = firstReal(block, blocks);
             if (anchor == null) {
-                // A block that must write the state has no instruction to write
-                // it before: the chain would be off by one at run time. Refuse the
-                // whole method instead of emitting a site that cannot be reached
-                // with the promised value.
+
                 context.log().debug("flowInts: %s.%s has no anchor for block %d; "
                         + "method left untouched", owner.name, method.name, block.index());
                 result.blocked = true;
@@ -492,15 +456,6 @@ public final class FlowIntsPass implements Pass {
         return result;
     }
 
-    /**
-     * Diagnostic guard ({@code flowInts.debugAssert}): throws when the state
-     * variable does not hold the value the build assigned to the block, which is
-     * precisely the condition a chained site relies on. Only blocks whose
-     * incoming value is load-bearing (advance / keep) are guarded; seed blocks
-     * overwrite the variable and cannot be wrong. A build with the option off
-     * emits nothing, so it never changes production output.
-     */
-    /** Throws unless the state local holds {@code expected}, and reports what it saw. */
     private static void emitStateMismatch(InsnList list, ClassNode owner, MethodNode method,
                                           int stateLocal, int block, int expected) {
         LabelNode ok = new LabelNode();
@@ -528,12 +483,6 @@ public final class FlowIntsPass implements Pass {
         list.add(ok);
     }
 
-    /**
-     * Diagnostic guard for one rewritten site ({@code flowInts.debugAssert}):
-     * duplicates the materialised value and throws unless it equals the constant
-     * the site replaced. This is what catches a state chain that drifts at run
-     * time, which no verifier can see.
-     */
     private static void emitSiteAssertion(InsnList list, ClassNode owner, MethodNode method,
                                           int block, int target) {
         LabelNode ok = new LabelNode();
@@ -584,11 +533,6 @@ public final class FlowIntsPass implements Pass {
         return insn instanceof LdcInsnNode && ((LdcInsnNode) insn).cst instanceof Long;
     }
 
-    /**
-     * Constants that must stay literals: array lengths, {@code new} dimensions
-     * and multiplanar dimensions. Switch keys never reach here because they live
-     * inside the switch node, and {@code iinc} is not a push at all.
-     */
     private static boolean forbidden(AbstractInsnNode insn) {
         AbstractInsnNode next = realNext(insn);
         if (next == null) {
@@ -657,7 +601,6 @@ public final class FlowIntsPass implements Pass {
         return used;
     }
 
-    /** Per-class random stream so pass order cannot change a class's result. */
     private static Random classStream(PassContext context, String className, String label) {
         byte[] material = BuildRoot.derive(context.config().seed(), label);
         long domain = 0L;

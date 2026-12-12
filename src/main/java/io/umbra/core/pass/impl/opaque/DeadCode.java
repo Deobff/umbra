@@ -11,15 +11,6 @@ import org.objectweb.asm.tree.TypeInsnNode;
 
 import java.util.Random;
 
-/**
- * The dead block behind every guard (donor {@code Blocks.exception}).
- *
- * <p>The payload is stack-neutral: each gadget pushes what it pops, so the
- * block can be dropped anywhere the surrounding stack is legal and the verifier
- * still sees the same stack at the guard's join point. The block either falls
- * back to the real body or throws, in which case the throw is unreachable
- * because the guard that branches into it is always taken.</p>
- */
 final class DeadCode {
 
     private static final int MIN_INSTRUCTIONS = 3;

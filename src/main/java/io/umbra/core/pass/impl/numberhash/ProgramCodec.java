@@ -5,33 +5,8 @@ import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/**
- * A codec assembled from a fixed program of {@link Step}s.
- *
- * <p>The program is the whole hash: the decoder emits the steps in order, the
- * encoder applies their inverses in reverse order, and the build-time mirror
- * {@link #decode(int)} walks the same steps so the two cannot drift.</p>
- *
- * <p>Two emission modes:</p>
- * <ul>
- *   <li><b>stack</b> - steps are spliced one after another on the operand stack.
- *       Compact, needs at most {@link #stackNeed()} extra slots, touches no
- *       local.</li>
- *   <li><b>spill</b> - the value is stored into a caller-provided local between
- *       steps. This is the "sequent operations over a local" shape the reference's
- *       interpreter-style hash used, and it is what keeps a long program from
- *       raising {@code maxStack} by a step-sized amount at every site while the
- *       surrounding expression already holds operands.</li>
- * </ul>
- *
- * <p>Spill is only used when the pass actually allocated a slot and the program
- * is long enough to justify it ({@link #SPILL_MIN_STEPS}); otherwise the stack
- * form is emitted, so a caller that never allocates a slot still gets correct
- * bytecode.</p>
- */
 public final class ProgramCodec implements NumberHashCodec {
 
-    /** Programs at least this long prefer a spill local over a deep stack. */
     public static final int SPILL_MIN_STEPS = 4;
 
     private final String name;
@@ -131,7 +106,6 @@ public final class ProgramCodec implements NumberHashCodec {
         return steps.length;
     }
 
-    /** The program, for logging and for the determinism test. */
     public String program() {
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < steps.length; i++) {

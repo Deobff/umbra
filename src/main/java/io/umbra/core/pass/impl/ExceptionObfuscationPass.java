@@ -2,6 +2,7 @@ package io.umbra.core.pass.impl;
 
 import io.umbra.core.api.Pass;
 import io.umbra.core.api.PassContext;
+import io.umbra.core.pass.impl.LockSafety;
 import io.umbra.core.pass.impl.flow.KeyRootMask;
 import io.umbra.core.pass.impl.flow.MethodGate;
 import io.umbra.core.pass.impl.flow.RuntimeTable;
@@ -25,35 +26,11 @@ import org.objectweb.asm.tree.VarInsnNode;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Exception-flow obfuscation.
- *
- * <p>Selected methods are wrapped in synthetic catch-all handlers that rethrow
- * the exact same {@link Throwable}, split into several nested registration
- * ranges. Appended entries always come <em>after</em> the original exception
- * table, so existing catch / finally handlers keep their precedence and the
- * observable behaviour (same exception instance, same stack trace) is
- * unchanged. Additional never-executed throw paths and one fake handler entry
- * over a non-throwing {@code NOP} region create bogus control-flow that a
- * decompiler has to reason about.</p>
- *
- * <p>Levels ({@code exception.level}, default {@code 2}):</p>
- * <ul>
- *   <li>1 — one whole-body catch-all + one dead throw path;</li>
- *   <li>2 — 3 body ranges with catch-all guards + two dead throw paths;</li>
- *   <li>3 — 5 body ranges, opaque guard around every rethrow, three dead throw
- *       paths and a fake handler entry.</li>
- * </ul>
- *
- * <p>Rethrow handlers are verifier-safe by construction: they only touch their
- * own local, never read method locals whose merged type may be {@code top},
- * and never introduce a new throwing instruction inside a protected range.</p>
- */
 public final class ExceptionObfuscationPass implements Pass {
 
     @Override
     public String name() {
-        return "exception-obfuscation";
+        return "exception-flow-obfuscation";
     }
 
     @Override
@@ -177,6 +154,7 @@ public final class ExceptionObfuscationPass implements Pass {
     }
 
     private static boolean eligible(PassContext context, MethodNode method, int max) {
+        if (LockSafety.skip(context, method)) return false;
         if ((method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
             return false;
         }

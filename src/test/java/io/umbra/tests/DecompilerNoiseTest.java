@@ -41,16 +41,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Plain-main tests for the decompiler-noise pass.
- *
- * <p>Builds classes with the ASM tree API, applies {@link ClassNoise}, serializes
- * them through the production writer and then loads/links/executes them to prove
- * the metadata noise is JVM-legal. The end-to-end part obfuscates
- * {@code demo/demo.jar} at every level, runs the output on JDK 8/21/26 and
- * records how CFR copes (level 1 must stay useful, level 3 must visibly
- * degrade).</p>
- */
 public final class DecompilerNoiseTest {
 
     private static final String TARGET = "noisetest/Target";
@@ -236,12 +226,7 @@ public final class DecompilerNoiseTest {
         Path wmOther = dir.resolve("demo-wm-other-seed.jar");
         runEngineWithWatermark(demoJar, wmOne, 1);
         runEngineWithWatermark(demoJar, wmOther, 1, 424243L);
-        // The blind payload is derived from the build seed. Comparing two builds of
-        // the *same* seed is not a stable assertion here: the watermark text also
-        // carries the build time unless timestamps are pinned, so two builds inside
-        // one second are identical and two across a second boundary are not. The
-        // reproducible contract is covered by DeterminismTest under --fixed-time;
-        // this check only pins that the seed really reaches the watermark.
+
         check(!sha256(wmOne).equals(sha256(wmOther)),
                 "a different seed changes the RSA-blind watermark");
 
@@ -250,9 +235,7 @@ public final class DecompilerNoiseTest {
                 "C:\\Program Files\\Java\\jdk-26.0.1\\bin\\java.exe",
                 "C:\\Program Files\\Zulu\\zulu-21\\bin\\java.exe"
         }) {
-            // A truncated install leaves a zero-byte java.exe behind: it exists but
-            // cannot be executed, so launching it fails with Win32 error 193. Skip it
-            // and try the next candidate instead of failing the whole run.
+
             if (!Files.exists(Paths.get(candidate)) || Files.size(Paths.get(candidate)) == 0L) {
                 continue;
             }
@@ -322,7 +305,7 @@ public final class DecompilerNoiseTest {
                 .input(input)
                 .output(output)
                 .seed(seed)
-        
+
                 .option("decompilerNoise.enabled", "true")
                 .option("decompilerNoise.level", Integer.toString(level))
                 .option("string.allowKeylessFallback", "true")

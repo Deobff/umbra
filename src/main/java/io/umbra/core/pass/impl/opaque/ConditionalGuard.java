@@ -9,7 +9,6 @@ import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/** Donor {@code ConditionalJumpRenderer}: {@code if ((state ^ seed) == 0) body else dead}. */
 public final class ConditionalGuard implements PredicateRenderer {
 
     @Override

@@ -23,14 +23,6 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.Map;
 
-/**
- * Hides member references behind {@code invokedynamic}.
- *
- * <p>Supported modes: static calls, virtual/interface calls, and field
- * get/put. Owner and member names are encrypted bootstrap arguments; the
- * target is resolved lazily through {@code MethodHandles.Lookup}. Only
- * accessible members of program classes are rewritten.</p>
- */
 public final class ReferenceObfuscationPass implements Pass {
 
     private static final String BOOTSTRAP_DESC =
@@ -40,7 +32,7 @@ public final class ReferenceObfuscationPass implements Pass {
 
     @Override
     public String name() {
-        return "reference-obfuscation";
+        return "reference-index-obfuscation";
     }
 
     @Override
@@ -387,7 +379,7 @@ public final class ReferenceObfuscationPass implements Pass {
         }
         String encryptedOwner = Cipher.encrypt(owner, ownerKey);
         String encryptedMember = Cipher.encrypt(member, memberKey);
-        String indyName = "z$" + Integer.toHexString(context.random().nextInt());
+        String indyName = "u$" + Integer.toHexString(context.random().nextInt());
         Handle bootstrap = new Handle(Opcodes.H_INVOKESTATIC, helper, bootstrapName,
                 BOOTSTRAP_DESC, false);
         return new InvokeDynamicInsnNode(indyName, desc, bootstrap,

@@ -1,6 +1,5 @@
 package io.umbra.core.jni.payload;
 
-/** Literal context parameters: {@code lc} literal bits and the {@code lp} position mask. */
 abstract class DistanceParams {
 
     final int lc;

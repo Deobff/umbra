@@ -28,14 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Integration test for the polymorphic integer mask chains inside
- * {@link IntegerEncryptionPass}.
- *
- * <p>Every shape the pass can emit is exercised with the mask layer armed and
- * disarmed; the transformed class must load on the real JVM and every constant
- * must round-trip to the exact original value.</p>
- */
 public final class IntMaskIntegrationTest {
 
     private static int checks;

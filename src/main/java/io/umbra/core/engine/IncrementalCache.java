@@ -16,15 +16,6 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Class-level incremental cache.
- *
- * <p>A metadata file records input class hashes and their output names. When
- * the same input class is unchanged, its previous output bytes are reused
- * verbatim, provided the seed and mapping are stable. This is intentionally
- * class-granular: a changed class can still affect unchanged callers, so
- * releases should run a full build when signatures change.</p>
- */
 public final class IncrementalCache {
 
     private static final String HEADER_PREFIX = "# umbra-incremental v1 seed=";

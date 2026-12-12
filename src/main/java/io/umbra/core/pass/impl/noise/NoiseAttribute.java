@@ -4,14 +4,6 @@ import org.objectweb.asm.Attribute;
 import org.objectweb.asm.ByteVector;
 import org.objectweb.asm.ClassWriter;
 
-/**
- * A class-file attribute with an arbitrary name and payload.
- *
- * <p>The JVM ignores attributes it does not define (JVMS 4.7), so this is the
- * carrier for all custom noise. Instances are pure data: they are never read
- * back from bytes (Umbra's class reader drops unknown attributes), only written
- * into the output.</p>
- */
 public final class NoiseAttribute extends Attribute {
 
     private final byte[] payload;

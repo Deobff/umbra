@@ -53,18 +53,6 @@ import java.util.Map;
 import java.util.Random;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Plain-main test harness for the method-virtualization engines.
- *
- * <p>The fixtures are compiled in memory with the JDK compiler, passed through
- * {@link VirtualizationPass}, reloaded by a private class loader and executed
- * next to the untouched originals. Covered: translation of arithmetic, branches,
- * loops, switches, arrays, fields, static/virtual/interface calls, try/catch
- * (typed, catch-all, finally, nested), monitors, constructors ({@code vm2.news}),
- * char/boolean values crossing reflective invocations, determinism, payload
- * hardening (no readable references in holders), the classic engine, and the
- * tamper guards.</p>
- */
 public final class VmTest {
 
     private static int checks;

@@ -18,15 +18,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Plain-main test harness for the Minecraft mod-container adapter.
- *
- * <p>Builds synthetic {@link ClassPool}s (resource bytes plus hand-built ASM
- * {@link ClassNode}s) for Fabric, Quilt, legacy Forge, modern Forge, NeoForge,
- * mixin-only archives and broken metadata, then checks detection, loader
- * identification, keep rules, body-skip exemptions, frozen classes, preserved
- * resources and the {@link MinecraftProfile#adjust} feature matrix.</p>
- */
 public final class MinecraftAdapterTest {
 
     private static int checks;
@@ -564,11 +555,6 @@ public final class MinecraftAdapterTest {
         check(Boolean.FALSE.equals(disabled.get("native")), "asMap disables native code");
     }
 
-    /**
-     * A Forge 1.12-1.16 mod ships its members under production names and its
-     * mixin annotations reference them through the refmap; the detector has to
-     * keep the production name, otherwise the mixin cannot find its target.
-     */
     private static void testMixinRefmap() throws Exception {
         List<String> lines = new ArrayList<String>();
         MinecraftProfile profile = MinecraftAdapter.detect(refmapPool(), baseConfig(), logTo(lines));

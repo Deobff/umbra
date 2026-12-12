@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.Random;
 import io.umbra.core.util.RuntimeNames;
 
-/** Default runtime support: injected string decryptor, indy bootstrap and watermark. */
 public final class DefaultRuntimeSupport implements RuntimeSupport {
 
     private String decryptorName;
@@ -34,14 +33,6 @@ public final class DefaultRuntimeSupport implements RuntimeSupport {
     private String virtualMachineName;
     private String otpName;
     private String keyRootMaskName;
-    private String authGateName;
-    private String authGateKey;
-
-    private static final String[] AUTH_GATE_PLACEHOLDERS = {
-            "@@SERVER@@", "@@SOFTWARE@@", "@@TITLE@@", "@@CACHE@@",
-            "@@REGISTER@@", "@@TIMEOUT@@", "@@ENTRY@@"
-    };
-
     @Override
     public synchronized String ensureStringDecryptor(ClassPool pool, long seed) {
         if (decryptorName == null) {
@@ -111,27 +102,12 @@ public final class DefaultRuntimeSupport implements RuntimeSupport {
             }
             TemplateInjector.stripDebugInfo(remapped);
             pool.addGenerated(remapped);
+            pool.markTemplate(candidate);
             keyRootMaskName = candidate;
             return candidate;
         } catch (IOException e) {
             throw new IllegalStateException("Unable to load runtime template UmbraKeyRootMask", e);
         }
-    }
-
-    @Override
-    public synchronized String ensureAuthGate(ClassPool pool, long seed, UmbraConfig.AuthGateOptions options) {
-        if (options == null || !options.enabled()) {
-            return null;
-        }
-        String key = options.server() + "|" + options.software() + "|" + options.title() + "|"
-                + options.allowRegister() + "|" + options.cacheFile() + "|" + options.timeoutMs()
-                + "|" + options.entryPoints();
-        if (authGateName != null && key.equals(authGateKey)) {
-            return authGateName;
-        }
-        authGateName = injectAuthGate(seed, pool, options);
-        authGateKey = key;
-        return authGateName;
     }
 
     @Override
@@ -148,7 +124,7 @@ public final class DefaultRuntimeSupport implements RuntimeSupport {
                 continue;
             }
 
-            String fieldName = "z$" + Integer.toHexString(watermark.hashCode() & 0xFFFFFF);
+            String fieldName = "u$" + Integer.toHexString(watermark.hashCode() & 0xFFFFFF);
             boolean exists = false;
             for (FieldNode field : node.fields) {
                 if (field.name.equals(fieldName)) {
@@ -165,53 +141,6 @@ public final class DefaultRuntimeSupport implements RuntimeSupport {
             return node.name + "." + fieldName;
         }
         return null;
-    }
-
-    private static String injectAuthGate(long seed, ClassPool pool, UmbraConfig.AuthGateOptions options) {
-        try {
-            byte[] bytes = readTemplate(UmbraAuthGate.class);
-            ClassReader reader = new ClassReader(bytes);
-            ClassNode node = new ClassNode();
-            reader.accept(node, 0);
-
-            Random random = new Random(seed ^ UmbraAuthGate.class.getName().hashCode());
-            NameGenerator names = new NameGenerator(random, "");
-            String candidate;
-            do {
-                candidate = RuntimeNames.path("A") + names.random(10);
-            } while (pool.getClass(candidate) != null);
-
-            ClassNode remapped = new ClassNode();
-            node.accept(new ClassRemapper(remapped, new SimpleRemapper(node.name, candidate)));
-            remapped.version = Opcodes.V1_8;
-            remapped.access |= Opcodes.ACC_SYNTHETIC;
-
-            StringBuilder entries = new StringBuilder();
-            for (String entry : options.entryPoints()) {
-                if (entries.length() > 0) {
-                    entries.append(',');
-                }
-                entries.append(entry);
-            }
-            Map<String, String> replacements = new LinkedHashMap<String, String>();
-            replacements.put("@@SERVER@@", options.server());
-            replacements.put("@@SOFTWARE@@", options.software());
-            replacements.put("@@TITLE@@", options.title());
-            replacements.put("@@CACHE@@", options.cacheFile());
-            replacements.put("@@REGISTER@@", String.valueOf(options.allowRegister()));
-            replacements.put("@@TIMEOUT@@", String.valueOf(options.timeoutMs()));
-            replacements.put("@@ENTRY@@", entries.toString());
-            int replaced = replacePlaceholders(remapped, replacements);
-            if (replaced < AUTH_GATE_PLACEHOLDERS.length) {
-                throw new IllegalStateException("Authorization gate template is incomplete: replaced "
-                        + replaced + " of " + AUTH_GATE_PLACEHOLDERS.length + " placeholders");
-            }
-
-            pool.addGenerated(remapped);
-            return candidate;
-        } catch (IOException e) {
-            throw new IllegalStateException("Unable to load runtime template UmbraAuthGate", e);
-        }
     }
 
     private static int replacePlaceholders(ClassNode node, Map<String, String> replacements) {
@@ -268,6 +197,7 @@ public final class DefaultRuntimeSupport implements RuntimeSupport {
             replacePlaceholders(remapped, DomainTags.replacements());
             TemplateInjector.stripDebugInfo(remapped);
             pool.addGenerated(remapped);
+            pool.markTemplate(candidate);
             return candidate;
         } catch (IOException e) {
             throw new IllegalStateException("Unable to load runtime template " + template.getName(), e);

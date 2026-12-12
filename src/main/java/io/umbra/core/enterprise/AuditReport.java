@@ -3,7 +3,6 @@ package io.umbra.core.enterprise;
 import io.umbra.core.config.UmbraConfig;
 import io.umbra.core.engine.EngineResult;
 import io.umbra.core.engine.Stats;
-import io.umbra.core.enterprise.LicenseInfo;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,21 +12,19 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Map;
 
-/** Writes machine-readable (JSON) and human-readable (HTML) audit reports. */
 public final class AuditReport {
 
     private AuditReport() {
     }
 
     public static void write(Path htmlFile, Path jsonFile, UmbraConfig config,
-                             EngineResult result, Stats stats, RiskReport risk,
-                             LicenseInfo license) throws IOException {
+                             EngineResult result, Stats stats, RiskReport risk) throws IOException {
         String generated = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
         if (jsonFile != null && !jsonFile.toString().isEmpty()) {
-            writeFile(jsonFile, toJson(config, result, stats, risk, license, generated));
+            writeFile(jsonFile, toJson(config, result, stats, risk, generated));
         }
         if (htmlFile != null && !htmlFile.toString().isEmpty()) {
-            writeFile(htmlFile, toHtml(config, result, stats, risk, license, generated));
+            writeFile(htmlFile, toHtml(config, result, stats, risk, generated));
         }
     }
 
@@ -40,7 +37,7 @@ public final class AuditReport {
     }
 
     public static String toJson(UmbraConfig config, EngineResult result, Stats stats,
-                                RiskReport risk, LicenseInfo license, String generated) {
+                                RiskReport risk, String generated) {
         StringBuilder out = new StringBuilder();
         out.append("{\n");
         out.append("  \"tool\": \"umbra\",\n");
@@ -49,14 +46,12 @@ public final class AuditReport {
         out.append("  \"input\": ").append(quote(config.input().toString())).append(",\n");
         out.append("  \"output\": ").append(quote(config.output().toString())).append(",\n");
         out.append("  \"seed\": ").append(config.seed()).append(",\n");
-        out.append("  \"dryRun\": ").append(result.dryRun()).append(",\n");
         out.append("  \"durationMs\": ").append(result.millis()).append(",\n");
         out.append("  \"classes\": ").append(result.classes()).append(",\n");
         out.append("  \"resources\": ").append(result.resources()).append(",\n");
         out.append("  \"stats\": ");
         appendMap(out, stats.snapshot(), 2);
-        // Textual counters (coverage ratios, fallback reasons) live outside the numeric
-        // bag; without them an audit cannot tell why a layer degraded.
+
         out.append(",\n  \"statsText\": ");
         appendTextMap(out, stats.textSnapshot(), 2);
         out.append(",\n  \"passTimes\": ");
@@ -70,9 +65,7 @@ public final class AuditReport {
         out.append("    \"frameworkAnnotations\": ");
         appendIntMap(out, risk.frameworkAnnotations(), 4);
         out.append("\n  },\n");
-        out.append("  \"license\": ");
-        appendLicense(out, license);
-        out.append(",\n  \"suggestions\": [\n");
+        out.append("  \"suggestions\": [\n");
         for (int i = 0; i < risk.suggestions().size(); i++) {
             out.append("    ").append(quote(risk.suggestions().get(i)));
             if (i + 1 < risk.suggestions().size()) {
@@ -124,7 +117,7 @@ public final class AuditReport {
     }
 
     public static String toHtml(UmbraConfig config, EngineResult result, Stats stats,
-                                RiskReport risk, LicenseInfo license, String generated) {
+                                RiskReport risk, String generated) {
         StringBuilder out = new StringBuilder();
         out.append("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n");
         out.append("<title>Umbra Audit</title>\n<style>\n");
@@ -138,7 +131,7 @@ public final class AuditReport {
         out.append("code{background:#eef2f6;padding:1px 4px;border-radius:3px;font-size:12px}\n");
         out.append("ul{line-height:1.7}.ok{color:#0b7285}.warn{color:#b44d12}\n");
         out.append("</style></head><body>\n");
-        out.append("<h1>Umbra Enterprise Audit</h1>\n");
+        out.append("<h1>Umbra Audit</h1>\n");
         out.append("<div class=\"muted\">Generated ").append(escape(generated))
                 .append(" · <code>").append(escape(config.input().toString())).append("</code> → <code>")
                 .append(escape(config.output().toString())).append("</code> · seed <code>")
@@ -150,23 +143,7 @@ public final class AuditReport {
         tile(out, result.millis() + " ms", "Duration");
         tile(out, String.valueOf(risk.reflectionCallSites()), "Reflection sites");
         tile(out, String.valueOf(risk.serializableClasses()), "Serializable");
-        tile(out, license == null ? "community" : (license.isValid() ? "enterprise" : "invalid"),
-                "License");
         out.append("</div>\n");
-
-        if (license != null) {
-            out.append("<h2>License</h2>\n<table><tr><th>Field</th><th>Value</th></tr>\n");
-            row(out, "id", license.id());
-            row(out, "valid", String.valueOf(license.isValid()));
-            row(out, "licensee", license.licensee());
-            row(out, "edition", license.edition());
-            row(out, "expires", license.expires());
-            row(out, "features", String.valueOf(license.features()));
-            if (!license.error().isEmpty()) {
-                row(out, "error", license.error());
-            }
-            out.append("</table>\n");
-        }
 
         out.append("<h2>Transformations</h2>\n<table><tr><th>Counter</th><th>Value</th></tr>\n");
         for (Map.Entry<String, Long> e : stats.snapshot().entrySet()) {
@@ -199,25 +176,7 @@ public final class AuditReport {
         return out.toString();
     }
 
-    private static void appendLicense(StringBuilder out, LicenseInfo license) {
-        if (license == null) {
-            out.append("null");
-            return;
-        }
-        out.append("{\"valid\": ").append(license.isValid())
-                .append(", \"id\": ").append(quote(license.id()))
-                .append(", \"licensee\": ").append(quote(license.licensee()))
-                .append(", \"edition\": ").append(quote(license.edition()))
-                .append(", \"expires\": ").append(quote(license.expires()))
-                .append(", \"features\": [");
-        for (int i = 0; i < license.features().size(); i++) {
-            if (i > 0) {
-                out.append(", ");
-            }
-            out.append(quote(license.features().get(i)));
-        }
-        out.append("], \"error\": ").append(quote(license.error())).append('}');
-    }
+
 
     private static void tile(StringBuilder out, String value, String label) {
         out.append("<div class=\"tile\"><b>").append(escape(value)).append("</b><span>")

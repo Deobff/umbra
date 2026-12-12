@@ -33,22 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * P0 native key-root tests.
- *
- * <p>Verifies the crypto contract the protection layers depend on:</p>
- * <ul>
- *   <li>the generated bridge answers {@code HMAC-SHA256(root, label || LE32(slot) || LE32(sub))}
- *       byte for byte for several slot/sub pairs, and the answer is stable,</li>
- *   <li>the root is not stored contiguously and the class name/label/JNI names are
- *       not plaintext in the compiled library,</li>
- *   <li>a build whose self-check fires answers with a <em>stable fake key</em> and
- *       still returns {@code 0} (no "I am being debugged" signal),</li>
- *   <li>{@link NativeGuardPass} publishes exactly one 32-byte root through
- *       {@link PassContext#NATIVE_KEY_ROOT}, ships a bridge resource and never
- *       leaks the root into the statistics.</li>
- * </ul>
- */
 public final class NativeKeyRootTest {
 
     private static final byte[] LABEL = "umbra.keyroot.v1".getBytes(StandardCharsets.US_ASCII);
@@ -331,9 +315,7 @@ public final class NativeKeyRootTest {
                 "the mask depends on the word index");
         check(KeyRootCode.maskWord(salt, 3, seed) != KeyRootCode.maskWord(salt ^ 1, 3, seed),
                 "the mask depends on the salt");
-        // The unseeded helpers are gone: the build root comes from BuildRoot and the
-        // bridge gate secret from newGateSecret(seed). Both must be reproducible for a
-        // seed (ARCHITECTURE.md) and must live in separate derivation domains.
+
         byte[] derivedRoot = io.umbra.core.util.BuildRoot.derive(424242L);
         check(derivedRoot.length == 32, "the build root is 32 bytes");
         check(Arrays.equals(derivedRoot, io.umbra.core.util.BuildRoot.derive(424242L)),

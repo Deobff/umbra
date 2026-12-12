@@ -1,7 +1,4 @@
 @echo off
-rem Launches the JavaFX console. Needs a JDK 8 that ships JavaFX.
-rem The GUI jar is looked up next to this script (packaged layout) and then in
-rem gui-fx\ (working-tree layout), so the same launcher works in both.
 setlocal
 cd /d "%~dp0"
 

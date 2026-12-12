@@ -1,13 +1,5 @@
 package io.umbra.core.compat;
 
-/**
- * Detected archive layout. Immutable; created by {@link LayoutDetector}.
- *
- * <p>A layout describes where the runtime classpath roots are and which parts of
- * the archive must be copied byte-identically. Multi-release and module-info are
- * properties that can be combined with any layout, mirroring the fact that a
- * Spring Boot fat JAR or a plain JAR can both be multi-release/modular.</p>
- */
 public final class JarLayout {
 
     public enum Kind {

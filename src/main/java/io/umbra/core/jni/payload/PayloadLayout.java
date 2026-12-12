@@ -4,21 +4,6 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * The {@code layout.txt} offset table that turns one payload stream into one
- * platform slice.
- *
- * <p>One line per target, three whitespace-separated columns, offsets measured
- * in the <em>decompressed</em> payload:</p>
- *
- * <pre>
- *   WINDOWS_X86_64 0 7558656
- *   LINUX_X86_64 7558656 13663248
- * </pre>
- *
- * <p>The order of the lines is the concatenation order, so the table and the
- * payload must be produced together.</p>
- */
 public final class PayloadLayout {
 
     private final Map<String, long[]> ranges = new LinkedHashMap<String, long[]>();
@@ -45,7 +30,7 @@ public final class PayloadLayout {
                 }
                 layout.ranges.put(parts[0], new long[]{start, end});
             } catch (NumberFormatException ignored) {
-                // A malformed line must not make the whole payload unreadable.
+
             }
         }
         return layout;
@@ -59,7 +44,6 @@ public final class PayloadLayout {
         return this.ranges.containsKey(target);
     }
 
-    /** @return {@code {start, end}} or {@code null} when the target is absent. */
     public long[] range(String target) {
         return this.ranges.get(target);
     }
@@ -68,7 +52,6 @@ public final class PayloadLayout {
         return this.ranges.size();
     }
 
-    /** Splits on runs of whitespace without a regex (Java 8 has no \\s). */
     private static String[] columns(String value) {
         java.util.List<String> parts = new java.util.ArrayList<String>();
         int index = 0;
@@ -91,13 +74,6 @@ public final class PayloadLayout {
         return target + " " + start + " " + end + "\n";
     }
 
-    /**
-     * Maps the running JVM to one of the six target names.
-     *
-     * <p>Same normalisation as the reference implementation's {@code platformKey}: the three x86
-     * spellings and the two arm spellings are folded together, and the OS is
-     * matched by substring so "Windows 11" needs no table.</p>
-     */
     public static String targetFor(String osName, String archName) {
         String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
         String arch = archName == null ? "" : archName.toLowerCase(Locale.ROOT);
@@ -132,7 +108,6 @@ public final class PayloadLayout {
         return null;
     }
 
-    /** Target name for the compiler triple family used by the build host. */
     public static String targetForHost(String target, String arch) {
         String os = target == null ? "" : target.toLowerCase(Locale.ROOT);
         String cpu = arch == null || arch.isEmpty() || "auto".equalsIgnoreCase(arch)

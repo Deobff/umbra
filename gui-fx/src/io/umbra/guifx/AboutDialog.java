@@ -14,22 +14,13 @@ import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 import javafx.stage.Window;
 
-/**
- * About window: what Umbra is and what it does.
- *
- * <p>This is an introduction, not a diagnostics panel. It states the product in
- * one paragraph, lists the protection layers it actually implements, and keeps a
- * single muted line at the bottom with the version and the JVM — the two facts a
- * bug report needs, without turning the window into a log dump.</p>
- */
 final class AboutDialog {
 
-    /** Protection layers, phrased the way the engine's own reports name them. */
     private static final String[][] FEATURES = {
             {"renaming", "classes, members and packages, flat or per project"},
             {"string and integer encryption", "per-site engines with a one-time state"},
             {"control-flow obfuscation", "opaque predicates, block guards, block scheduling"},
-            {"method virtualization", "VM2 with a sealed Cantrip second dialect"},
+            {"stack bytecode VM", "stack VM with a sealed Cantrip second dialect"},
             {"class encryption", "payload archive with an in-memory loader"},
             {"native guard", "anti-debug, anti-dump, code CRC and page checks"},
             {"anti-analysis", "anti-LLM decoys, decompiler noise, integrity checks"},
@@ -38,7 +29,6 @@ final class AboutDialog {
     private AboutDialog() {
     }
 
-    /** Opens the dialog modally over {@code owner}. */
     static void show(Window owner, String engineJar) {
         Stage stage = new Stage(StageStyle.UNDECORATED);
         stage.initModality(Modality.WINDOW_MODAL);
@@ -62,10 +52,6 @@ final class AboutDialog {
         stage.showAndWait();
     }
 
-    /**
-     * Builds the dialog content. Split out from {@link #show} so the headless QA
-     * hook can render it into a screenshot without opening a modal window.
-     */
     static javafx.scene.Parent build(String engineJar) {
         Label mark = new Label("U");
         mark.getStyleClass().add("ux-brand-mark");
@@ -125,7 +111,6 @@ final class AboutDialog {
         return root;
     }
 
-    /** One capability row: accent bullet, layer name, then what it covers. */
     private static HBox feature(String name, String detail) {
         Label bullet = new Label("·");
         bullet.getStyleClass().add("ux-about-bullet");

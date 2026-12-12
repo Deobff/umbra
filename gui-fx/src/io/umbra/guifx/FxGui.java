@@ -4,6 +4,7 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.paint.Color;
 import javafx.scene.image.PixelReader;
 import javafx.scene.image.WritableImage;
 import javafx.stage.Stage;
@@ -11,28 +12,9 @@ import javafx.stage.Stage;
 import javax.imageio.ImageIO;
 import java.io.File;
 
-/**
- * JavaFX front end for the Umbra engine.
- *
- * <p>The window is built by {@link ConsoleShell} from a {@link ConsoleModel}; this
- * class only owns the application lifecycle and the headless self-test hooks:</p>
- *
- * <ul>
- *   <li>{@code -Dumbra.fx.shot=<png>} writes a screenshot and exits (visual QA),</li>
- *   <li>{@code -Dumbra.fx.input/-Dumbra.fx.output/-Dumbra.fx.preset} prefill the
- *       targets,</li>
- *   <li>{@code -Dumbra.fx.autoprotect=1} starts a protection run immediately,</li>
- *   <li>{@code -Dumbra.fx.exitWhenDone=1} exits after that run finishes,</li>
- *   <li>{@code -Dumbra.fx.dump-log=<txt>} writes the console text when that run
- *       finishes (the failure reason is only visible there),</li>
- *   <li>{@code -Dumbra.fx.reduceMotion=true} (or {@code -Dumbra.fx.animations=false})
- *       turns every animation duration to zero while keeping the final state.</li>
- * </ul>
- */
 public final class FxGui extends Application {
 
-    /** Console version, shown in the title bar and in the About window. */
-    static final String VERSION = "3.4.1";
+    static final String VERSION = "3.4.2";
 
     private static String jarArgument;
 
@@ -51,7 +33,7 @@ public final class FxGui extends Application {
         if (jarArgument != null && !jarArgument.isEmpty()) {
             model.jarPath = jarArgument;
         }
-        stage.initStyle(javafx.stage.StageStyle.UNDECORATED);
+        stage.initStyle(javafx.stage.StageStyle.TRANSPARENT);
         ConsoleShell shell = new ConsoleShell(stage, model);
         shell.setOnAbout(new Runnable() {
             @Override
@@ -61,8 +43,7 @@ public final class FxGui extends Application {
         });
         Parent root = shell.build();
 
-        Scene scene = new Scene(root, 1180, 780);
-        scene.setFill(Tokens.CANVAS);
+        Scene scene = new Scene(root, 1180, 780, Color.TRANSPARENT);
         java.net.URL sheet = FxGui.class.getResource("umbra-fx.css");
         if (sheet != null) {
             scene.getStylesheets().add(sheet.toExternalForm());
@@ -75,15 +56,12 @@ public final class FxGui extends Application {
         stage.setMinWidth(1000);
         stage.setMinHeight(640);
         stage.show();
-        // A screenshot must be a deterministic still frame, so the entrance motion
-        // is skipped when one is requested; a live launch keeps it.
+
         boolean stillFrame = System.getProperty("umbra.fx.shot") != null;
         if (!stillFrame) {
             Motion.entrance(root);
         }
-        // Rebuild the option rows once the window has a real width: the first pass
-        // measures the scroll content at its preferred width, and a slider skin that
-        // laid its track out at that width never shrinks it again.
+
         javafx.application.Platform.runLater(new Runnable() {
             @Override
             public void run() {
@@ -102,8 +80,7 @@ public final class FxGui extends Application {
             shell.setOnDone(new Runnable() {
                 @Override
                 public void run() {
-                    // QA hook: a headless check cannot read the log view, so the run's
-                    // console text - failure reason included - is written to a file.
+
                     if (dumpLog != null) {
                         try {
                             java.nio.file.Files.write(java.nio.file.Paths.get(dumpLog),
@@ -121,8 +98,7 @@ public final class FxGui extends Application {
         }
         String shot = System.getProperty("umbra.fx.shot");
         if (shot != null) {
-            // Give the scene one layout pass plus the row entrance (180 ms) before
-            // snapshotting, otherwise the capture can catch an empty frame.
+
             javafx.animation.PauseTransition settle =
                     new javafx.animation.PauseTransition(javafx.util.Duration.millis(320));
             settle.setOnFinished(event -> writeShot(scene, shot));
@@ -136,7 +112,7 @@ public final class FxGui extends Application {
                 }
             });
         }
-        // QA hook: render the About window into a PNG without opening a modal stage.
+
         String aboutShot = System.getProperty("umbra.fx.about-shot");
         if (aboutShot != null) {
             javafx.animation.PauseTransition settle =
@@ -170,8 +146,7 @@ public final class FxGui extends Application {
             });
             settle.play();
         }
-        // QA hook: the geometry of every slider row, measured after the scene has
-        // settled. The pixel probe on the screenshot cross-checks these rectangles.
+
         String band = System.getProperty("umbra.fx.dump-band");
         if (band != null) {
             javafx.animation.PauseTransition settle =
@@ -192,8 +167,7 @@ public final class FxGui extends Application {
             });
             settle.play();
         }
-        // QA hook: the geometry of every slider row, measured after the scene has
-        // settled. The pixel probe on the screenshot cross-checks these rectangles.
+
         String geometry = System.getProperty("umbra.fx.dump-geometry");
         if (geometry != null) {
             javafx.animation.PauseTransition settle =
@@ -214,8 +188,7 @@ public final class FxGui extends Application {
             });
             settle.play();
         }
-        // QA hook: the previewed command is the contract between the UI and the
-        // engine, so tests can assert on it without a screenshot.
+
         String dumpCommand = System.getProperty("umbra.fx.dump-command");
         if (dumpCommand != null) {
             try {
@@ -226,7 +199,7 @@ public final class FxGui extends Application {
                 System.out.println("command dump failed: " + failure);
             }
         }
-        // QA hook: render every group and report value/representation mismatches.
+
         String audit = System.getProperty("umbra.fx.audit-options");
         if (audit != null) {
             javafx.animation.PauseTransition settle =
@@ -236,8 +209,7 @@ public final class FxGui extends Application {
                 problems.addAll(shell.auditOptions());
                 String geometryDump = System.getProperty("umbra.fx.dump-geometry");
                 if (geometryDump != null) {
-                    // Scene-space rectangles prove where the slider and its readout
-                    // actually ended up; a screenshot alone cannot be asserted on.
+
                     StringBuilder geo = new StringBuilder();
                     for (String line : shell.sliderGeometry()) {
                         geo.append(line).append(System.lineSeparator());
@@ -277,7 +249,6 @@ public final class FxGui extends Application {
         }
     }
 
-    /** Snapshots the scene to a PNG and exits; used by the visual QA loop. */
     private static void writeShot(Scene scene, String path) {
         try {
             WritableImage image = scene.snapshot(null);

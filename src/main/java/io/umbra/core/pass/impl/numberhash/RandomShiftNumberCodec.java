@@ -9,26 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/**
- * Port of {@code RandomShiftNumberTransformer} as a valid codec.
- *
- * <p>The reference builds a mask by walking {@code starting} through a random chain
- * of {@code >>}, {@code <<} and {@code &} operations (0..3 rounds; the operand is
- * either a fresh byte-range constant or {@code starting} itself), then emits
- * {@code (outcome ^ firstSeed) ^ <the same chain applied to starting>}. The chain
- * cancels, leaving {@code outcome}; the {@code ^ firstSeed} is what the site
- * carries.</p>
- *
- * <p>That is exactly the shape implemented here: the <em>decoder</em> recomputes
- * {@code firstSeed} from a constant with the recorded chain and XORs it with the
- * encoded constant, and the encoder XORs the literal with the build-time
- * {@code firstSeed}. The chain itself is not required to be invertible - only
- * the final XOR is - so this codec is a bijection on the full domain and can
- * reproduce the reference's non-invertible mixer verbatim.</p>
- *
- * <p>Constants are the reference's: {@code nextInt(127) + 1} for the shift rounds,
- * {@code nextInt(254) + 1} for the AND rounds, and {@code nextInt(4)} rounds.</p>
- */
 public final class RandomShiftNumberCodec implements NumberHashCodec {
 
     private static final int KIND_SHR = 0;
@@ -134,8 +114,7 @@ public final class RandomShiftNumberCodec implements NumberHashCodec {
 
     @Override
     public void useSpillSlot(int slot) {
-        // The chain is a constant fold over two stack slots; a local would only
-        // make it longer, so this codec ignores the offer.
+
     }
 
     @Override
@@ -148,7 +127,6 @@ public final class RandomShiftNumberCodec implements NumberHashCodec {
         return Hashes.DOMAIN_FULL;
     }
 
-    /** The recorded chain, for logging and determinism checks. */
     public String program() {
         List<String> parts = new ArrayList<String>();
         for (int i = 0; i < kinds.length; i++) {

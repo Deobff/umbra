@@ -18,7 +18,6 @@ import org.objectweb.asm.tree.MethodNode;
 
 import java.util.List;
 
-/** ASM helpers shared by all passes. */
 public final class AsmUtil implements Opcodes {
 
     public static final int MIN_INVOKE_DYNAMIC_VERSION = Opcodes.V1_7;

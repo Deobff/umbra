@@ -21,23 +21,6 @@ import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Extracts watermark payloads from a protected JAR.
- *
- * <p>Current builds no longer leave a readable marker behind: the digest is
- * XORed with a per-build keystream and dropped into the constant pool as four
- * numbered fragments that only occur as {@code LDC <fragment>}{@code POP} pairs
- * inside synthetic methods, each guarded by decoy line numbers. The number of
- * line-number entries in front of a pair encodes its fragment index; index
- * {@code 4} holds the keystream hint. Tracing walks the code of every class,
- * regroups the fragments, undoes the XOR and prints the familiar
- * {@code wm1|<hex>} string.</p>
- *
- * <p>Artifacts produced by older builds are still recognised: they carry a
- * {@code wm1|<hex>} constant in a synthetic field and/or a
- * {@code Umbra-Watermark} manifest attribute, and pre-3.1 archives use an
- * {@code UMBRA|...} payload.</p>
- */
 public final class WatermarkTracer {
 
     private static final String PREFIX = "wm1|";

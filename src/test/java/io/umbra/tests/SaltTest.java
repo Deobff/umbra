@@ -44,24 +44,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 
-/**
- * Salt pass self test.
- *
- * <p>Two synthetic classes carry the behaviour: {@code test.SaltA} calls the
- * private/package-private methods of {@code test.SaltB} (so one descriptor change
- * has to be propagated across a class boundary) and holds an instance method, a
- * static method with a loop, and private instance/static helpers. Both are run
- * through {@link SaltPass} with every layer on, verified with
- * {@link CheckClassAdapter}, defined in a real class loader and compared
- * instruction by instruction against the untransformed baseline.</p>
- *
- * <p>Also covered: the class salt field and its {@code <clinit>} store, the strict
- * dispatcher resolving the value from the initialising class, the
- * double-read self-cancelling method salt, the descriptor propagation, an
- * abstract and a native method staying untouched, an interface not being salted,
- * {@code @Keep} being honoured, a class whose body cannot serialise rolling back as
- * a whole, determinism for a seed and salt values changing with the seed.</p>
- */
 public final class SaltTest {
 
     private static final String A = "test/SaltA";
@@ -88,7 +70,6 @@ public final class SaltTest {
         PassContext context = run(fixture, 4242L, true);
         Stats stats = context.stats();
 
-        // ---- structural expectations -----------------------------------------
         ClassNode a = context.classes().getClass(A);
         ClassNode b = context.classes().getClass(B);
         check(a != null && b != null, "both sample classes survived");
@@ -105,7 +86,6 @@ public final class SaltTest {
         check(hasStore(a, aSalt.name), "SaltA <clinit> writes its salt field");
         check(hasStore(b, bSalt.name), "SaltB <clinit> writes its salt field");
 
-        // ---- descriptor propagation ------------------------------------------
         check("(II)I".equals(desc(b, "scaled")), "private static helper gained an int parameter");
         check(desc(b, "scaled").indexOf("I)") > 0, "salted descriptor ends with I)");
         check("(II)I".equals(desc(b, "shift")),
@@ -116,14 +96,12 @@ public final class SaltTest {
         check("(II)I".equals(desc(a, "mix")), "private instance helper gained an int parameter");
         check("(II)I".equals(desc(a, "own")), "private instance helper gained an int parameter");
 
-        // ---- the self-cancelling method salt reads the field twice -----------
         MethodNode inst = method(a, "inst", "(I)I");
         check(inst != null, "SaltA.inst still exists");
         check(readsSaltFieldTwice(inst, A, aSalt.name),
                 "method salt reads the runtime class salt twice inside one expression");
         check(hasLocalStore(inst), "method salt is stored into a fresh local");
 
-        // ---- dispatcher -------------------------------------------------------
         String dispatcher = generatedClass(context);
         check(dispatcher != null, "strict salt dispatcher was generated");
         check(context.classes().isGenerated(dispatcher), "dispatcher is registered as generated");
@@ -137,7 +115,6 @@ public final class SaltTest {
         }
         check(mapFields == 2, "dispatcher owns the two map fields");
 
-        // ---- untouched shapes -------------------------------------------------
         ClassNode abstractNode = context.classes().getClass(ABSTRACT);
         check("(I)I".equals(desc(abstractNode, "abs")), "abstract method keeps its descriptor");
         check("(I)I".equals(desc(abstractNode, "nat")), "native method keeps its descriptor");
@@ -150,7 +127,6 @@ public final class SaltTest {
         check(desc(keptNode, "hidden").equals("(I)I"), "@Keep class members keep their descriptor");
         check(method(keptNode, "<clinit>", "()V") == null, "@Keep class receives no <clinit>");
 
-        // ---- statistics -------------------------------------------------------
         check(stat(stats, "salt.classes") >= 2, "class salts counted: " + stat(stats, "salt.classes"));
         check(stat(stats, "salt.fields") >= 2, "salt fields counted");
         check(stat(stats, "salt.methods") > 0, "method salts counted: " + stat(stats, "salt.methods"));
@@ -161,7 +137,6 @@ public final class SaltTest {
         check(stat(stats, "salt.skipped") > 0, "skipped shapes counted");
         check(stat(stats, "salt.skip.rollback") >= 1, "the unserialisable class rolled back");
 
-        // ---- secrets ----------------------------------------------------------
         byte[] classSecret = context.secret("salt.class." + A);
         check(classSecret != null && classSecret.length == 4, "class salt exported as 4 bytes");
         check(context.secret("salt.method." + A + ".inst(I)I") != null,
@@ -170,13 +145,11 @@ public final class SaltTest {
                 "method salt exported for the salted descriptor");
         int declaredSalt = readInt(classSecret);
 
-        // ---- the unserialisable class was left untouched ----------------------
         ClassNode brokenNode = context.classes().getClass(BROKEN);
         byte[] brokenAfter = UmbraClassWriter.toBytesWithoutComputation(brokenNode, context.hierarchy());
         check(Arrays.equals(brokenAfter, fixture.get(BROKEN)),
                 "the class that cannot serialise is byte-identical after rollback");
 
-        // ---- serialise, verify and execute -----------------------------------
         Map<String, byte[]> transformed = serialize(context, true);
         verifyAll(transformed);
 
@@ -189,7 +162,6 @@ public final class SaltTest {
         check(expected.get(0).intValue() == reference(0), "plain Java reference agrees (input 0)");
         check(expected.get(12).intValue() == reference(17), "plain Java reference agrees (input 17)");
 
-        // ---- the dispatcher really resolved the planned value ----------------
         MapLoader salted = load(transformed);
         Class<?> classA = salted.findClass0("test.SaltA");
         Class<?> classB = salted.findClass0("test.SaltB");
@@ -203,7 +175,6 @@ public final class SaltTest {
         check(saltFieldB.getInt(null) == secretB,
                 "dispatcher wrote the planned class salt into SaltB");
 
-        // ---- determinism ------------------------------------------------------
         PassContext again = run(fixture, 4242L, true);
         Map<String, byte[]> secondBytes = serialize(again, true);
         check(sameBytes(transformed, secondBytes), "the same seed produces byte-identical output");
@@ -219,7 +190,6 @@ public final class SaltTest {
                 context.secret("salt.method." + A + ".inst(I)I")),
                 "a different seed produces a different method salt");
 
-        // ---- opt-in and constant fallback ------------------------------------
         PassContext bare = bareContext(fixture, 4242L);
         check(!new SaltPass().enabled(bare), "the pass is opt-in: salt.enabled defaults to false");
         PassContext disabled = context(fixture, 4242L, "salt.enabled", "false");
@@ -241,8 +211,6 @@ public final class SaltTest {
 
         System.out.println("SaltTest: " + checks + " checks passed");
     }
-
-    // --------------------------------------------------------------- execution
 
     private static List<Integer> observe(MapLoader loader, String phase) throws Exception {
         Class<?> classA = loader.findClass0("test.SaltA");
@@ -275,8 +243,6 @@ public final class SaltTest {
         int mix = input * 7 + 3;
         return direct + shift - own + mix;
     }
-
-    // ------------------------------------------------------------------ fixture
 
     private static Map<String, byte[]> fixture() {
         List<ClassNode> nodes = new ArrayList<ClassNode>();
@@ -363,7 +329,6 @@ public final class SaltTest {
         init.instructions.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false));
         init.instructions.add(new InsnNode(Opcodes.RETURN));
 
-        // direct(x) + shift(x) - own(x) + mix(x)
         MethodNode inst = method(node, Opcodes.ACC_PUBLIC, "inst", "(I)I");
         InsnList code = inst.instructions;
         code.add(new VarInsnNode(Opcodes.ALOAD, 0));
@@ -382,14 +347,12 @@ public final class SaltTest {
         code.add(new InsnNode(Opcodes.IADD));
         code.add(new InsnNode(Opcodes.IRETURN));
 
-        // private int own(int) { return x * 2; }
         MethodNode own = method(node, Opcodes.ACC_PRIVATE, "own", "(I)I");
         own.instructions.add(new VarInsnNode(Opcodes.ILOAD, 1));
         own.instructions.add(new InsnNode(Opcodes.ICONST_2));
         own.instructions.add(new InsnNode(Opcodes.IMUL));
         own.instructions.add(new InsnNode(Opcodes.IRETURN));
 
-        // private int mix(int) { return x * 7 + 3; }
         MethodNode mix = method(node, Opcodes.ACC_PRIVATE, "mix", "(I)I");
         AsmUtil.pushInt(mix.instructions, 7);
         mix.instructions.add(new VarInsnNode(Opcodes.ILOAD, 1));
@@ -398,7 +361,6 @@ public final class SaltTest {
         mix.instructions.add(new InsnNode(Opcodes.IADD));
         mix.instructions.add(new InsnNode(Opcodes.IRETURN));
 
-        // private static int helper(int) { return SaltB.direct(x) ^ (x + 1); }
         MethodNode helper = method(node, Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "helper", "(I)I");
         helper.instructions.add(new VarInsnNode(Opcodes.ILOAD, 0));
         helper.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, B, "direct", "(I)I", false));
@@ -408,7 +370,6 @@ public final class SaltTest {
         helper.instructions.add(new InsnNode(Opcodes.IXOR));
         helper.instructions.add(new InsnNode(Opcodes.IRETURN));
 
-        // public static int stat(int) { int s = 0; for (int i = 1; i <= 3; i++) s += helper(x + i); return s; }
         MethodNode stat = method(node, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "stat", "(I)I");
         InsnList statCode = stat.instructions;
         LabelNode loop = new LabelNode();
@@ -467,10 +428,7 @@ public final class SaltTest {
     private static ClassNode saltBroken() {
         ClassNode node = classNode(BROKEN, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER,
                 "java/lang/Object", Opcodes.V1_8);
-        // A JSR/RET subroutine: ASM refuses to compute frames for it, so the class
-        // cannot be serialised by the frame-computing writer and the whole class has
-        // to roll back (it still writes in verbatim-copy mode, which is what the
-        // fixture uses).
+
         MethodNode broken = method(node, Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "broken", "(I)I");
         LabelNode subroutine = new LabelNode();
         broken.instructions.add(new JumpInsnNode(Opcodes.JSR, subroutine));
@@ -486,8 +444,6 @@ public final class SaltTest {
         fine.instructions.add(new InsnNode(Opcodes.IRETURN));
         return node;
     }
-
-    // -------------------------------------------------------------------- pass
 
     private static PassContext run(Map<String, byte[]> fixture, long seed, boolean enabled) {
         return runWith(fixture, seed, "salt.enabled", String.valueOf(enabled));
@@ -565,8 +521,6 @@ public final class SaltTest {
         }
         return out;
     }
-
-    // --------------------------------------------------------------- assertions
 
     private static void verifyAll(Map<String, byte[]> classes) {
         final Map<String, byte[]> byName = new LinkedHashMap<String, byte[]>();

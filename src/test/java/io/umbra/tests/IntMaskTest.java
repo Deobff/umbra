@@ -55,28 +55,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Self-test for the polymorphic integer mask engine ({@code io.umbra.core.pass.impl.integer}).
- *
- * <p>Plain {@code main} harness, no JUnit (CONTRACT §1). The suite covers:</p>
- *
- * <ol>
- *   <li>the algebra of all eleven mask families, including the deliberate absence
- *       of {@code applyInverse} on the lossy ones;</li>
- *   <li>chain semantics: forward/inverse order, chain round trips, detection of
- *       decode-only chains;</li>
- *   <li>real-JVM equivalence of the three dump shapes - {@code dump()},
- *       {@code dumpWithLocal()} and the {@code TABLEswitch} form of
- *       {@code dumpWithIndex()} - against their Java counterparts, over edge
- *       values and ten thousand random ones;</li>
- *   <li>an end-to-end integration exactly like the pass consumes the codec:
- *       masked payload table, {@code ... ^ key}, then {@code emitDecode(site)},
- *       checked with {@link CheckClassAdapter}, the real JVM verifier and
- *       reflective invocation against the baseline constants;</li>
- *   <li>determinism: the same seed produces the same encodings and the same
- *       instruction bytes, and the caller's walk order cannot change either.</li>
- * </ol>
- */
 public final class IntMaskTest {
 
     private static final int[] EDGES = {
@@ -110,10 +88,6 @@ public final class IntMaskTest {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 1. mask algebra
-    // ------------------------------------------------------------------
-
     private static void testMaskAlgebra() {
         Random random = new Random(0x5A17L);
         IntMask<?>[] masks = new IntMask<?>[] {
@@ -133,7 +107,7 @@ public final class IntMaskTest {
             }
             check(invertible == expectedInvertible(mask.family()),
                     "invertibility classification of " + mask.family());
-            // Five thousand operands per family; pick() mixes the edge values in.
+
             for (int it = 0; it < 5000; it++) {
                 mask.ofValue(operandFor(mask.family(), random));
                 int x = pick(random);
@@ -150,8 +124,7 @@ public final class IntMaskTest {
                     check(refused, mask.family() + ": applyInverse must be unsupported");
                 }
             }
-            // The emitted shape stays the donor's: one operand push plus one
-            // arithmetic node, except for the operand-free negation.
+
             InsnList insns = mask.insns();
             int expectedSize = "neg".equals(mask.family()) ? 1 : 2;
             check(insns.size() == expectedSize,
@@ -165,7 +138,6 @@ public final class IntMaskTest {
         check("mul,div,shl,shr,ushr,or,and".equals(decodeOnly.toString()),
                 "decode-only families are mul,div,shl,shr,ushr,or,and (got " + decodeOnly + ")");
 
-        // ofValue / ofRandomValue plumbing and the operand bound.
         XorMask xor = new XorMask().ofValue(0x1234);
         check(xor.value() == 0x1234, "ofValue stores the operand");
         XorMask drawn = new XorMask().ofRandomValue(random, IntMaskStack.OPERAND_BOUND);
@@ -237,10 +209,6 @@ public final class IntMaskTest {
         throw new IllegalArgumentException(family);
     }
 
-    // ------------------------------------------------------------------
-    // 2. chain semantics
-    // ------------------------------------------------------------------
-
     private static void testStackSemantics() {
         Random random = new Random(0xC0FFEEL);
         for (int iter = 0; iter < 400; iter++) {
@@ -254,8 +222,7 @@ public final class IntMaskTest {
                 int encoded = stack.applyInverse(x);
                 check(stack.apply(encoded) == x, "chain round trip: " + stack.describe());
             }
-            // Forward order must equal the manual fold, and the inverse the
-            // reversed fold: this pins the order the donor specifies.
+
             int value = pick(random);
             int manual = value;
             for (int m = 0; m < count; m++) {
@@ -300,10 +267,6 @@ public final class IntMaskTest {
         check(handMade.describe().indexOf("add+xor") >= 0, "describe() lists the families");
     }
 
-    // ------------------------------------------------------------------
-    // 3. dump() in a real JVM
-    // ------------------------------------------------------------------
-
     private static void testDumpRuntime() throws Exception {
         Random random = new Random(0xBEEFL);
         int total = 0;
@@ -326,10 +289,6 @@ public final class IntMaskTest {
         }
         check(total == 10000, "dump() verified over 10000 JVM invocations");
     }
-
-    // ------------------------------------------------------------------
-    // 4. dumpWithLocal() in a real JVM
-    // ------------------------------------------------------------------
 
     private static void testDumpWithLocal() throws Exception {
         Random random = new Random(0xD00DL);
@@ -362,10 +321,6 @@ public final class IntMaskTest {
             }
         }
     }
-
-    // ------------------------------------------------------------------
-    // 5. dumpWithIndex() (the TABLEswitch key table) in a real JVM
-    // ------------------------------------------------------------------
 
     private static void testDumpWithIndex() throws Exception {
         Random random = new Random(0xFACEL);
@@ -416,7 +371,6 @@ public final class IntMaskTest {
                         "a keyed payload decodes back through the chain");
             }
 
-            // dumpLooped() = dump() then the switch key: full decode of an array.
             MethodNode looped = method(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "p", "(II)I");
             looped.instructions.add(new VarInsnNode(Opcodes.ILOAD, 0));
             looped.instructions.add(stack.dumpLooped(1));
@@ -458,10 +412,6 @@ public final class IntMaskTest {
         return count;
     }
 
-    // ------------------------------------------------------------------
-    // 6. end-to-end: payload encode + call-site decode (the pass integration)
-    // ------------------------------------------------------------------
-
     private static void testCodecEndToEnd() throws Exception {
         final int sites = 50;
         final int key = 0x2B2B2B2B;
@@ -492,9 +442,7 @@ public final class IntMaskTest {
             clinit.instructions.add(
                     new FieldInsnNode(Opcodes.GETSTATIC, owner.name, "payload", "[I"));
             AsmUtil.pushInt(clinit.instructions, i);
-            // The payload carries encode(original) masked by the table key; the
-            // call site's existing "^ key" then hands encode(original) to the
-            // decode chain, exactly like the donor's numbers.add(...).
+
             AsmUtil.pushInt(clinit.instructions, codec.encode(values[i], i) ^ key);
             clinit.instructions.add(new InsnNode(Opcodes.IASTORE));
         }
@@ -553,7 +501,6 @@ public final class IntMaskTest {
         check("mask".equals(codec.statsKey()), "statsKey names the plain shape");
         check(codec.describeSite(0).startsWith("site=0 masks="), "describeSite is informative");
 
-        // Disabled codec: identity, no instructions, nothing to emit.
         PassContext off = context(0x51EEDL, false, 5);
         IntMaskCodec disabled = IntMaskCodec.create(off, owner, new Random(1L), sites);
         check(!disabled.enabled(), "the layer stays off unless both options are set");
@@ -566,8 +513,6 @@ public final class IntMaskTest {
         check(!IntMaskCodec.create(countOff, owner, new Random(1L), 4).enabled(),
                 "integer.masks.count=0 keeps the layer off");
 
-        // An off codec must not consume the class stream: otherwise merely
-        // constructing it would shift every later draw of an opted-out build.
         Random untouchedStream = new Random(99L);
         Random referenceStream = new Random(99L);
         IntMaskCodec.create(off, owner, untouchedStream, 10);
@@ -582,10 +527,6 @@ public final class IntMaskTest {
         check(!config.optionBool("integer.masks.noninvertible", false),
                 "option plumbing: non-invertible draws default to false");
     }
-
-    // ------------------------------------------------------------------
-    // 7. longs: payload halves and the long-domain decode
-    // ------------------------------------------------------------------
 
     private static void testCodecLong() throws Exception {
         final int sites = 8;
@@ -647,10 +588,6 @@ public final class IntMaskTest {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 8. determinism
-    // ------------------------------------------------------------------
-
     private static void testCodecDeterminism() throws Exception {
         PassContext context = context(0xDEADBEEFL, true, 5);
         ClassNode owner = classNamed("test/IntMaskDet");
@@ -667,7 +604,6 @@ public final class IntMaskTest {
         check(!Arrays.equals(decodeClass(a, sites), decodeClass(other, sites)),
                 "a different seed changes the emitted bytes");
 
-        // The eager build means the caller's walk order cannot leak into bytes.
         IntMaskCodec reordered = IntMaskCodec.create(context, owner, new Random(424242L), sites);
         int[] reversed = new int[sites];
         for (int i = sites - 1; i >= 0; i--) {
@@ -678,7 +614,6 @@ public final class IntMaskTest {
                     "call order does not change site " + i);
         }
 
-        // Sites past siteCount derive an independent but stable stream.
         check(a.encode(7, 500) == b.encode(7, 500), "overflow sites are deterministic");
         check(a.encode(7, 500) != a.encode(7, 501), "overflow sites keep their own chain");
         check(a.encode(7, 500) == a.encode(7, 500) && a.encode(7, 500) == a.encode(7, 500),
@@ -698,10 +633,6 @@ public final class IntMaskTest {
         }
         return write(node);
     }
-
-    // ------------------------------------------------------------------
-    // harness helpers
-    // ------------------------------------------------------------------
 
     private static PassContext context(long seed, boolean masks, int count) {
         try {

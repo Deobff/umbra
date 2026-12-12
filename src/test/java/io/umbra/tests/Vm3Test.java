@@ -69,28 +69,11 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * VM2 v3 + native hardening tests.
- *
- * <p>Covers the new payload format 4 (rolling opcode key) against a reference
- * decoder and against the legacy format-3 reader path, superinstruction
- * semantics versus the equivalent unfused instruction runs, fusion statistics
- * and determinism at pass level, Cantrip/nested compatibility, extra opcode
- * coverage (lookupswitch/multi-dimensional arrays), the native anti-dump
- * fingerprint/backfill refusals (positive and negative) and the native
- * constructor/invokedynamic coverage gains.</p>
- *
- * <p>Run with {@code java -cp "<classes>;<test-classes>;<lib>" io.umbra.tests.Vm3Test}.
- * The native end-to-end part is skipped with an explicit message when no C
- * toolchain/JNI headers are available; it is never silently reported as
- * passed.</p>
- */
 public final class Vm3Test {
 
     private static int checks;
     private static final String GCC = "E:\\1111\\bin\\gcc.exe";
 
-    /** Fixed runtime package so every artifact in this suite is addressable. */
     private static final String RUNTIME_PACKAGE = "rt";
 
     private Vm3Test() {
@@ -961,7 +944,7 @@ public final class Vm3Test {
         check(refused.contains("refused"),
                 "e2e: dumped/rebuilt native library is refused: " + firstLines(refused, 4));
         check(refused.contains("fingerprint mismatch") || refused.contains("rejected"),
-                "e2e: refusal names the fingerprint mismatch");
+                "e2e: refusal names the fingerprint mismatch: " + firstLines(refused, 8));
         check(!refused.contains("VM3-OK"),
                 "e2e: refused library does not let the protected program run");
     }
@@ -1007,12 +990,6 @@ public final class Vm3Test {
         options.put("antiLlm.enabled", "false");
         options.put("noise.enabled", "false");
 
-        // Pin the runtime helper package. RuntimeNames.base is a process-wide static
-        // that every engine run re-derives from its seed, so without this the second
-        // protect() call leaves the global pointing at the *other* build's package and
-        // the tamper helpers below can no longer address the first artifact. The
-        // package name is cosmetic; reset() in finally keeps the rest of the suite on
-        // the default behaviour.
         options.put("runtime.package", RUNTIME_PACKAGE);
         options.put("string.allowKeylessFallback", "true");
         UmbraConfig.Builder builder = new UmbraConfig.Builder()
@@ -1098,12 +1075,6 @@ public final class Vm3Test {
         return jar;
     }
 
-    /**
-     * P0-1 regression guard: the injected loader declares its payload entry as
-     * {@code @@RESOURCE@@}. If the pass substitutes any other key the placeholder
-     * survives into the artifact and only fails at run time, as an
-     * {@code UnsatisfiedLinkError} inside {@code <clinit>}.
-     */
     private static void checkNoNativePlaceholders(Path jar) throws Exception {
         String[] markers = { "@@RESOURCE@@", "@@CODELIB@@", "@@ANTIDUMP@@", "@@ANTIBACKFILL@@",
                 "@@AKEY@@", "@@FP0@@", "@@FP1@@", "@@FP2@@" };
@@ -1191,12 +1162,7 @@ public final class Vm3Test {
                 if (name.startsWith("umbra/native/") && name.endsWith(".dat")) {
                     data = dll;
                 } else if (name.endsWith(".class")) {
-                    // Do not filter on RuntimeNames.path("N"): that name is a process
-                    // wide static re-derived by every engine run, so after the second
-                    // protect() call it points at the *other* build's runtime package
-                    // and the loader of the first artifact was never patched. Patching
-                    // cannot misfire either - only strings equal to the old digest
-                    // chunks are rewritten.
+
                     byte[] candidate = patchLoaderFingerprint(data, oldSha, newSha);
                     if (candidate != data) {
                         patchedClasses++;

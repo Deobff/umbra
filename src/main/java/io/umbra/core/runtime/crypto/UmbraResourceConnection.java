@@ -7,18 +7,6 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.util.Arrays;
 
-/**
- * URLConnection that lazily decrypts one encrypted resource payload.
- *
- * <p>Runtime template: a separate top-level class (no nested classes allowed, the
- * injected copy is a single class file).</p>
- *
- * <p><b>Residual-memory policy.</b> The decrypted bytes are never stored in a
- * field: {@link #getInputStream()} hands the caller a stream over a freshly
- * decrypted buffer (the stream owns it), and {@link #getContentLength()} decrypts
- * once, records the length and immediately wipes its copy. A process-memory dump
- * therefore cannot carve a long-lived plaintext resource out of this object.</p>
- */
 public final class UmbraResourceConnection extends URLConnection {
 
     private final UmbraClassLoader owner;

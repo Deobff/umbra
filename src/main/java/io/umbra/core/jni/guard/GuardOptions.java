@@ -3,14 +3,6 @@ package io.umbra.core.jni.guard;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Shared, testable helpers for the native anti-debug / anti-Frida guard.
- *
- * <p>Everything here is pure Java so the guard policy (JDWP/agent detection,
- * Frida environment markers, token mixing) can be unit-tested without loading
- * native code. The injected runtime template re-implements the same small
- * helpers because runtime templates must stay self-contained and JDK-only.</p>
- */
 public final class GuardOptions {
 
     public static final int ACTION_THROW = 1;
@@ -54,6 +46,10 @@ public final class GuardOptions {
     public static final int DETECT_GUARD_PROBE = 1 << 28;
 
     public static final int DETECT_PAIR = 1 << 29;
+
+    public static final int DETECT_VM = 1 << 30;
+
+    public static final int DETECT_DMA = 1 << 31;
 
     public static final String DEFAULT_EXEC_WHITELIST = "jvm.dll,java.dll,javafx*,awt.dll";
 

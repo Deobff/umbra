@@ -7,22 +7,6 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 
-/**
- * Rewrites class names inside text resources that reference classes by name:
- *
- * <ul>
- *   <li>{@code META-INF/services/*} (file name and content, including the
- *       prefixed copy under {@code BOOT-INF/classes/} or {@code WEB-INF/classes/});</li>
- *   <li>{@code META-INF/spring.factories} and {@code META-INF/spring.handlers}
- *       (interfaces and implementations);</li>
- *   <li>{@code META-INF/spring/*.imports} (auto-configuration lists);</li>
- *   <li>{@code META-INF/native-image/**} JSON/properties configuration.</li>
- * </ul>
- *
- * <p>Names are replaced with a token scan, so the surrounding format (comments,
- * keys, JSON structure) is preserved byte-for-byte outside the replaced names.
- * Binary or non-UTF-8 resources are left untouched.</p>
- */
 public final class TextResourceRewriter {
 
     public static final String SERVICES_PREFIX = "META-INF/services/";

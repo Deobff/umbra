@@ -7,13 +7,11 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TryCatchBlockNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/** Builds the {@code (II)I} helper bodies every seed loader except {@code internal} uses. */
 final class XorHelper {
 
     private XorHelper() {
     }
 
-    /** The donor's {@code StaticSeedLoaderRenderer} body: {@code return a ^ b} (argument order random). */
     static InsnList plain(boolean swapped) {
         InsnList out = new InsnList();
         out.add(new VarInsnNode(Opcodes.ILOAD, swapped ? 1 : 0));

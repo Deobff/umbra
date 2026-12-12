@@ -1,6 +1,5 @@
 package io.umbra.core.api;
 
-/** Receives coarse progress updates from the engine. */
 public interface ProgressListener {
 
     void onProgress(int percent, String message);

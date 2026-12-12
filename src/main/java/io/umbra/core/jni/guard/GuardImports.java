@@ -1,21 +1,5 @@
 package io.umbra.core.jni.guard;
 
-/**
- * Build-time table of the guard's <em>synthetic import table</em> (P1-5.1).
- *
- * <p>The sensitive APIs the guard needs are no longer imported through the PE
- * import directory. Each one is stored as a sealed name literal (see
- * {@link GuardLiterals}), decoded into a stack buffer on first use, validated
- * against its build-time FNV-1a 32 hash and only then handed to
- * {@code GetProcAddress} on a module obtained through {@code LoadLibraryA}. The
- * shipped DLL therefore has no {@code CheckRemoteDebuggerPresent},
- * {@code CreateToolhelp32Snapshot}, {@code GetFileAttributesA} or
- * {@code NtQuery*} import entry and no plaintext API name in {@code .rdata}.</p>
- *
- * <p>The hash comparison is not decoration: it pins the decoded name to the name
- * this build was generated for, so patching the sealed array cannot redirect the
- * call to a different export.</p>
- */
 final class GuardImports {
 
     private static final String KERNEL32 = "kernel32.dll";

@@ -18,35 +18,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Removes instructions that the data flow analysis proves unreachable.
- *
- * <p>The sweep is done in four steps so the result stays loadable by the JVM:</p>
- *
- * <ol>
- *   <li>run {@link Analyzer} with {@link BasicInterpreter}; a {@code null} frame
- *       means the instruction cannot execute;</li>
- *   <li>every {@link LabelNode} inside an unreachable run is <em>kept</em> and
- *       moved in front of the next reachable instruction, because exception
- *       table entries and remaining jumps may still name it;</li>
- *   <li>the rest of the unreachable run is deleted;</li>
- *   <li>exception table entries whose handler is unreachable are dropped, and an
- *       entry that no longer covers any real instruction is dropped as well
- *       (an empty range is illegal in a class file).</li>
- * </ol>
- *
- * <p>{@code <clinit>} and {@code <init>} bodies are swept like any other method:
- * an unreachable block there is just as dead, and deleting it cannot change when
- * {@code this} becomes initialized.</p>
- */
 public final class DeadCodeSweeper implements Opcodes {
 
-    /** Statistics of one sweep. */
     public static final class Result {
 
-        /** No unreachable code was found. */
         public static final Result NONE = new Result(0, 0, false);
-        /** The method could not be analyzed and was left untouched. */
+
         public static final Result SKIPPED = new Result(0, 0, true);
 
         private final int instructions;
@@ -63,17 +40,14 @@ public final class DeadCodeSweeper implements Opcodes {
             return new Result(instructions, blocks, false);
         }
 
-        /** Number of removed real instructions (labels, line numbers and frames are free). */
         public int instructions() {
             return instructions;
         }
 
-        /** Number of contiguous unreachable runs that contained at least one real instruction. */
         public int blocks() {
             return blocks;
         }
 
-        /** True when the analysis failed and the method was not modified. */
         public boolean skipped() {
             return skipped;
         }

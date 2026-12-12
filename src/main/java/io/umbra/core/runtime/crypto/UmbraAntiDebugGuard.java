@@ -10,38 +10,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Configurable anti-debug / anti-instrumentation guard.
- *
- * <p>Runtime template: no nested/anonymous classes and no references to other
- * Umbra classes. The pass calls {@link #check()} at the start of every program
- * entry point.</p>
- *
- * <ul>
- *   <li>level 1 - JVM input arguments: {@code jdwp}, {@code -Xdebug}; with
- *       {@code antiDebug.jvmti} also {@code -javaagent}/{@code -agentlib}/
- *       {@code -agentpath}.</li>
- *   <li>level 2 - additionally attach detection: the JDWP listener system
- *       property, JDWP thread names (ManagementFactory/ThreadMXBean), and a
- *       real {@code JDWP-Handshake} probe of the common debug ports (a plain
- *       open port is not reported, only one that answers the JDWP handshake).</li>
- *   <li>level 3 - additionally a background watchdog re-runs the checks.</li>
- * </ul>
- *
- * <p>Every probe is individually wrapped: an unavailable management API, a
- * blocked socket or a restrictive security manager is ignored instead of being
- * reported, so a normal {@code java -jar} launch never trips the guard. Only
- * positive debugger/agent evidence triggers the configured action.</p>
- *
- * @deprecated since 3.1: superseded by the unified
- *             {@link UmbraRuntimeGuard} template (JVM arguments, agent args,
- *             environment markers, attach-pid artifacts, JDWP threads/property,
- *             fast JDWP handshake probe, Linux {@code /proc} checks, timing
- *             drift, {@code log} action and a shared injectable copy for the
- *             integrity/loader layers). Kept as a standalone template for
- *             compatibility with archives built by 3.0; the anti-debug pass no
- *             longer injects this class.
- */
 @Deprecated
 public final class UmbraAntiDebugGuard {
 

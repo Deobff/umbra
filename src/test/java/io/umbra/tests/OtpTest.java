@@ -35,7 +35,6 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
-/** Checks the one-time-program state (K-OTP) layer and its injected call sites. */
 public final class OtpTest {
 
     private static int checks;
@@ -111,7 +110,8 @@ public final class OtpTest {
             options.put("antiLlm.enabled", "false");
             options.put("reflectionGate.enabled", "false");
             Path output = dir.resolve("otp.jar");
-            UmbraConfig config = GuiConfig.build(input, output, 7331L, options, dir);
+            UmbraConfig config = GuiConfig.build(input, output, options, dir)
+                    .toBuilder().seed(7331L).build();
             EngineResult result = new UmbraEngine(Log.console(false)).run(config, null);
             Map<String, Long> stats = result.stats().snapshot();
             check(stat(stats, "otp.enabled") == 1L, "the run reports the OTP layer as enabled");

@@ -6,26 +6,8 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Base64;
 
-/**
- * Legacy string decryptor template injected into protected programs.
- *
- * <p>This class is a runtime template: its bytecode is copied into the output
- * JAR under a randomized name. It is kept self-contained (no references to
- * Umbra classes) because {@code DefaultRuntimeSupport} injects it without a
- * crypto helper; {@code VirtualizationPass} calls {@link #d(String, long)}.
- * The string-encryption pass uses the stronger
- * {@code io.umbra.core.runtime.crypto.UmbraStringCipher} template instead.</p>
- *
- * <p>Payload and key derivation mirror {@code io.umbra.core.util.Cipher}'s
- * legacy {@code encrypt(String, long)} / {@code decrypt(String, long)} pair
- * (ChaCha20, 20 rounds, 96-bit nonce, 256-bit derived key).</p>
- */
 public final class UmbraStringDecryptor {
 
-    // Domain words. This template is injected without the crypto helper, so it
-    // cannot reference UmbraCrypto; the numbers must stay equal to
-    // UmbraCrypto.K1 / K2 (CryptoTest round-trips
-    // Cipher.encrypt() through this class so the copies cannot drift).
     private static final int K1 = 1;
     private static final int K2 = 2;
 
@@ -38,7 +20,7 @@ public final class UmbraStringDecryptor {
         byte[] nonce = first(sha256(concat(le32(K2), le64(key))), 12);
         byte[] plain = chacha20(derivedKey, nonce, 1, data);
         try {
-            return new String(plain, StandardCharsets.UTF_8).intern();
+            return new String(plain, StandardCharsets.UTF_8);
         } finally {
             Arrays.fill(derivedKey, (byte) 0);
             Arrays.fill(plain, (byte) 0);

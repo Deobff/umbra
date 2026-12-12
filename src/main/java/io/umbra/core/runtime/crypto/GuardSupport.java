@@ -16,23 +16,6 @@ import java.util.Map;
 import java.util.Random;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Shared pass-side helper that wires startup guards into program entry points
- * and injects the unified runtime guard template.
- *
- * <p>The runtime guards are ordinary runtime templates with a
- * {@code public static void check()} method. {@link #instrumentEntryPoints}
- * inserts a call at the start of every {@code main(String[])} method (and at an
- * explicitly configured encrypted-archive entry point), keeping the guard
- * classes free of any knowledge about the program layout.</p>
- *
- * <p>{@link #ensureRuntimeGuard} injects {@link UmbraRuntimeGuard} under a name
- * that is derived deterministically from the run seed, so independent passes
- * (anti-debug, integrity, class encryption) reuse the same injected copy instead
- * of shipping duplicate detection code. The runtime guard has no compile-time
- * references to other Umbra classes; passes that need to call it resolve the
- * name through this helper (or an injected placeholder).</p>
- */
 public final class GuardSupport {
 
     private static final String MAIN_DESC = "([Ljava/lang/String;)V";

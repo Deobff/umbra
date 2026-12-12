@@ -2,7 +2,6 @@ package io.umbra.core.pass.impl.opaque;
 
 import java.util.Random;
 
-/** Registry of the five guard shapes, in the donor's naming. */
 public final class Renderers {
 
     private static final PredicateRenderer[] ALL = {
@@ -36,7 +35,6 @@ public final class Renderers {
         return null;
     }
 
-    /** Resolves {@code opaque.renderer}; {@code mix} draws one shape per block. */
     public static PredicateRenderer pick(String option, Random random) {
         if ("mix".equals(option)) {
             return ALL[random.nextInt(ALL.length)];

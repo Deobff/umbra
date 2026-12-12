@@ -16,12 +16,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Pre-transform risk scan used by the enterprise audit report.
- *
- * <p>The scan is deliberately conservative: it highlights constructs that
- * commonly require keep rules, but it does not claim to prove safety.</p>
- */
 public final class RiskReport {
 
     private final int serializableClasses;

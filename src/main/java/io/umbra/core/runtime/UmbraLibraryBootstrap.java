@@ -7,35 +7,6 @@ import java.net.URLClassLoader;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
 
-/**
- * Plaintext entry point of a <em>sealed library</em> archive (library mode).
- *
- * <p>A library jar has no {@code main}, so the regular class-encryption mode - which
- * injects a loader trampoline behind {@code Main-Class} - cannot start it. In
- * library mode the archive keeps <strong>exactly one plaintext class</strong> (this
- * one, self-contained and JDK-only); the host application calls</p>
- *
- * <pre>
- *   ClassLoader lib = UmbraLibraryBootstrap.open(new File("lib-sealed.jar"));
- *   Class&lt;?&gt; type = lib.loadClass("com.example.Library");
- * </pre>
- *
- * <p>This class only reads the manifest, instantiates the sealed loader and returns
- * it. It holds <strong>no key material</strong>: the index key is derived from the
- * native key root inside the loader, so "this class + the sealed ciphertext" is not
- * enough to decrypt anything offline.</p>
- *
- * <p><b>Security boundary (do not oversell).</b> The host explicitly hands control
- * to this method, and the host runs in the host's process: an attacker who controls
- * the host can hook the returned {@link ClassLoader}, instrument {@code loadClass}
- * or read the process memory of the host. That is inherent to library mode and is
- * independent of the strength of the sealed archive itself. Library mode protects
- * the archive at rest and on disk; it does not defend against a compromised host.</p>
- *
- * <p>Runtime template: single top-level class, JDK-only, no nested/anonymous
- * classes, no reference to any program class (classes are resolved by name at run
- * time). The build asserts that last property when the class is injected.</p>
- */
 public final class UmbraLibraryBootstrap {
 
     private static final String ENTRY_ATTRIBUTE = "Main-Class";

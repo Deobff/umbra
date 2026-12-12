@@ -19,31 +19,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Rewrites {@code int}/{@code long} constant pushes through reversible codecs.
- *
- * <p>This is the port of the reference implementation's number layer: the reference binds every
- * literal to a per-block opaque predicate and restores it with an XOR, and this
- * pass keeps the "the literal in the pool is not the value" property while using
- * a codec pool that is a bijection on the whole {@code int} domain (see
- * {@link Codecs} and {@code Hashes}). A site becomes
- * {@code push encode(value)} + decoder; the decoder is a short straight-line
- * sequence that consumes and produces exactly one int.</p>
- *
- * <p><b>Order 79 - before integer encryption (80).</b> The two layers compose:
- * this pass takes a site's literal and replaces it with a different literal plus
- * a decoder, and the integer pass then encrypts whichever literals are left -
- * including the encoded ones this pass emitted, and the constants inside the
- * decoders. Encrypting a decoder constant is harmless because the integer pass
- * substitutes an exactly-equal value. Running in the other order would let the
- * integer pass consume the literals first, leaving nothing to hash, so 79 is a
- * hard requirement rather than a preference.</p>
- *
- * <p>Everything is a method-body edit behind {@link MethodGate}: copy, transform,
- * verify, commit. A method whose transformed form fails verification keeps its
- * original bytes, and a class whose transformation throws is restored from the
- * snapshot taken before the class was touched.</p>
- */
 public final class NumberHashPass implements Pass {
 
     public static final String OPTION_ENABLED = "numberHash.enabled";
@@ -54,7 +29,6 @@ public final class NumberHashPass implements Pass {
     public static final String OPTION_SPILL = "numberHash.spill";
     public static final String OPTION_SLOT_BUDGET = "numberHash.slotBudget";
 
-    /** Domain label for the per-class deterministic stream (CONTRACT §4). */
     private static final String STREAM_LABEL = "umbra.numberhash.v1";
 
     private static final int DEFAULT_RATE = 100;
@@ -64,7 +38,7 @@ public final class NumberHashPass implements Pass {
 
     @Override
     public String name() {
-        return "number-hash";
+        return "number-hashing";
     }
 
     @Override
@@ -112,7 +86,7 @@ public final class NumberHashPass implements Pass {
                     if (method != null && method.instructions != null && method.instructions.size() > 0
                             && !method.name.startsWith("<")
                             && (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0) {
-                        // Only JSR/RET lands here: it has to stay untouched.
+
                         skipped++;
                     }
                     continue;
@@ -271,16 +245,6 @@ public final class NumberHashPass implements Pass {
         return !"module-info".equals(node.name);
     }
 
-    /**
-     * A method is eligible when it has a body, is not a constructor or static
-     * initializer (CONTRACT §2), and carries no {@code JSR}/{@code RET}.
-     *
-     * <p>{@code JSR}/{@code RET} is a hard exclusion: ASM cannot recompute stack
-     * map frames for a subroutine, so {@link MethodGate#verify} could not prove
-     * the result, and the class would be written with
-     * {@code toBytesPreservingFrames} or not at all. Such a method keeps its
-     * bytes; the rest of the class is still transformed.</p>
-     */
     private static boolean eligible(MethodNode method) {
         if (method == null || method.instructions == null || method.instructions.size() == 0) {
             return false;
@@ -309,11 +273,6 @@ public final class NumberHashPass implements Pass {
         counts.put(key, Integer.valueOf(previous == null ? delta : previous.intValue() + delta));
     }
 
-    /**
-     * The deterministic per-class stream. Derived from the seed, a private domain
-     * label and the class name, so this pass reproduces itself whatever the passes
-     * before it happened to draw from {@code ctx.random()} (CONTRACT §4).
-     */
     private static Random classStream(PassContext context, String className) {
         byte[] material = BuildRoot.derive(context.config().seed(), STREAM_LABEL);
         long domain = 0L;
@@ -324,7 +283,6 @@ public final class NumberHashPass implements Pass {
         return new Random(domain ^ (nameHash * 0x9E3779B97F4A7C15L) ^ context.config().seed());
     }
 
-    /** Lower-case view used by the CLI/GUI when printing the active codec. */
     public static String normalise(String spec) {
         return Codecs.canonical(spec == null ? null : spec.toLowerCase(Locale.ROOT));
     }

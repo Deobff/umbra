@@ -8,11 +8,6 @@ import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/**
- * Donor {@code UnconditionalJumpRenderer}: the guard jumps straight to the body
- * when the state matches and the dead block (which jumps back) is only reachable
- * through the unconditional branch below it.
- */
 public final class UnconditionalGuard implements PredicateRenderer {
 
     @Override

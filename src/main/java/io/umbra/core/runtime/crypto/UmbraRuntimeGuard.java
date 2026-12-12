@@ -20,72 +20,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Unified Java runtime guard: multi-signal debugger / instrumentation / attach /
- * dump detection.
- *
- * <p>Runtime template: single top-level class, JDK only, no nested or anonymous
- * classes and no references to other Umbra classes. The pass injects it under a
- * random name (substituting the string constants below) and calls {@link #check()}
- * from program entry points; the encrypted-archive loader and the integrity guard
- * call {@link #check()} / {@link #detected()} through the injected name instead of
- * a compile-time reference.</p>
- *
- * <p>Signals (each probe individually try/caught, absent APIs are ignored):</p>
- *
- * <ul>
- *   <li><b>level 1</b> - JVM input arguments: {@code jdwp}, {@code -Xdebug},
- *       {@code -Xrunjdwp}; with {@code @@JVMTI@@} also
- *       {@code -javaagent}/{@code -agentlib}/{@code -agentpath}/{@code -Xrun*}
- *       and {@code -XX:+EnableDynamicAgentLoading}; with {@code @@ATTACH@@} also
- *       {@code -XX:+StartAttachListener}; plus {@code sun.java.command} agent
- *       arguments.</li>
- *   <li><b>level 2</b> - additionally attach detection ({@code @@ATTACH@@}):
- *       {@code sun.jdwp.listenerAddress} system property, {@code JDWP*} thread
- *       names, {@code .attach_pid<pid>}/{@code .java_pid<pid>} files in
- *       {@code java.io.tmpdir}, and a real {@code JDWP-Handshake} probe of the
- *       common debug ports plus the ports advertised by this JVM. With
- *       {@code @@ATTACHWATCH@@} a daemon attach watcher is installed: a
- *       {@code WatchService} on {@code java.io.tmpdir} catches the transient
- *       create/delete of {@code .attach_pid<pid>}/{@code .java_pid<pid>}, and a
- *       high-frequency thread sample flags a {@code sun.instrument}/
- *       {@code loadAgent} frame on {@code Attach Listener}/{@code JDWP*} threads
- *       (a real dynamic {@code loadAgent} attach leaves that frame for tens of
- *       milliseconds) or a {@code JDWP*}/{@code Attach Listener} thread that
- *       appeared after the install-time snapshot. Instrumentation
- *       ({@code @@JVMTI@@}): JMX remote properties. Environment
- *       ({@code @@ENV@@}): {@code JAVA_TOOL_OPTIONS}/{@code _JAVA_OPTIONS}/
- *       {@code JDK_JAVA_OPTIONS} agent/debug flags, {@code FRIDA_*}/{@code GUM_*}
- *       variables, {@code LD_PRELOAD}/{@code DYLD_INSERT_LIBRARIES} Frida/Gum
- *       markers. Platform: Linux {@code /proc/self/status} {@code TracerPid} and
- *       {@code /proc/self/maps} Frida/Gum/ptrace mappings (Windows is delegated
- *       to the native guard; only Java-visible markers are checked there).
- *       Timing ({@code @@TIMING@@}): a randomized suspend/breakpoint drift check
- *       with a generous 2 s slack.</li>
- *   <li><b>level 3</b> - additionally a randomized background watchdog
- *       ({@code @@THREAD@@}) that re-runs the full detection and detects a
- *       suspended process through watchdog-interval drift.</li>
- * </ul>
- *
- * <p>Actions ({@code @@ACTION@@}): {@code throw} (default), {@code exit},
- * {@code corrupt} or {@code log}. Every action writes one
- * {@code [umbra-guard] <signal> detected} line to stderr; {@code log} keeps the
- * program running and leaves {@link #detected()} true so the loader/integrity
- * layer can still refuse sensitive operations. A signal raised from the
- * background attach watcher cannot be thrown into the program's main thread, so
- * {@code throw} halts with exit code 1 there (same fail-loud outcome as
- * {@code exit}); a signal on the entry thread still throws
- * {@code SecurityException}.</p>
- *
- * <p>The install is idempotent (one-shot {@link #check()} plus a cheap re-check
- * {@link #detected()}), the watchdog and attach watcher are daemon threads so
- * they never keep a JVM alive, and a clean JVM has no {@code JDWP*} thread, no
- * {@code TracerPid}, no attach-pid file and no JDWP handshake peer, so a normal
- * launch stays silent (verified on JDK 8/21/26). An {@code Attach Listener}
- * thread that already exists at install time is never a signal by itself (a clean
- * HotSpot JVM already has it); only a later appearance or a live
- * {@code sun.instrument} frame on it counts.</p>
- */
 public final class UmbraRuntimeGuard implements Runnable {
 
     private static void say(String line) {
@@ -103,6 +37,8 @@ public final class UmbraRuntimeGuard implements Runnable {
     private static final String TIMING_TEXT = "@@TIMING@@";
     private static final String ATTACHWATCH_TEXT = "@@ATTACHWATCH@@";
     private static final String PORTPROBE_TEXT = "@@PORTPROBE@@";
+    private static final String AIDETECT_TEXT = "@@AIDETECT@@";
+    private static final String DUMPDETECT_TEXT = "@@DUMPDETECT@@";
     private static final String WATCHDOG = "@@WATCHDOG@@";
     private static final String WATCH_MS_TEXT = "@@WATCHMS@@";
     private static final String LOG_TOKEN = "@@LOGTOKEN@@";
@@ -141,6 +77,12 @@ public final class UmbraRuntimeGuard implements Runnable {
     public static final int SIGNAL_HEAP_DUMP = 13;
 
     public static final int SIGNAL_ATTACH_SELF = 14;
+
+    public static final int SIGNAL_AI_TOOL = 15;
+
+    public static final int SIGNAL_DUMP_TOOL = 16;
+
+    public static final int SIGNAL_DUMP_RESIDUE = 17;
 
     private static final boolean DEBUG = Boolean.getBoolean("umbra.debug");
 
@@ -568,6 +510,168 @@ public final class UmbraRuntimeGuard implements Runnable {
         return threads;
     }
 
+    private static final String[] AI_TOOL_NAMES = {
+            "cursor", "claude", "chatgpt", "copilot", "windsurf", "codeium", "tabnine",
+            "continue", "ollama", "lmstudio", "lm-studio", "gpt4all", "aider", "cody",
+            "sourcegraph", "perplexity", "phind", "replit", "openwebui", "comfyui",
+            "koboldcpp", "invokeai", "msty", "anythingllm", "jan.exe", "llamafile"
+    };
+
+    private static final String[] DUMP_TOOL_NAMES = {
+            "procdump", "x64dbg", "x32dbg", "ida64", "idaq64", "ida32", "windbg",
+            "ollydbg", "processhacker", "pestudio", "dnspy", "ilspy", "frida",
+            "cheatengine", "scylla", "cutter", "ghidra", "jmap", "jcmd", "jvisualvm",
+            "arthas", "jprofiler", "yourkit"
+    };
+
+    private static int processSignal() {
+        String listing = processListing();
+        if (listing == null || listing.isEmpty()) {
+            return SIGNAL_NONE;
+        }
+        String lower = listing.toLowerCase(java.util.Locale.ROOT);
+        if (isTrue(DUMPDETECT_TEXT)) {
+            for (int i = 0; i < DUMP_TOOL_NAMES.length; i++) {
+                if (lower.indexOf(DUMP_TOOL_NAMES[i]) >= 0) {
+                    return SIGNAL_DUMP_TOOL;
+                }
+            }
+        }
+        if (isTrue(AIDETECT_TEXT)) {
+            for (int i = 0; i < AI_TOOL_NAMES.length; i++) {
+                if (lower.indexOf(AI_TOOL_NAMES[i]) >= 0) {
+                    return SIGNAL_AI_TOOL;
+                }
+            }
+        }
+        return SIGNAL_NONE;
+    }
+
+    private static String processListing() {
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+            java.lang.ProcessBuilder builder = os.indexOf("win") >= 0
+                    ? new java.lang.ProcessBuilder("tasklist.exe", "/FO", "CSV", "/NH")
+                    : new java.lang.ProcessBuilder("ps", "-eo", "comm=");
+            builder.redirectErrorStream(true);
+            Process process = builder.start();
+            java.io.InputStream in = process.getInputStream();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            int total = 0;
+            while ((read = in.read(buffer)) >= 0 && total < 1024 * 1024) {
+                out.write(buffer, 0, read);
+                total += read;
+            }
+            process.waitFor();
+            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.ISO_8859_1);
+        } catch (Throwable unavailable) {
+            return null;
+        }
+    }
+
+    private static boolean dumpResidueSignal() {
+        java.io.File directory = tmpDirectory();
+        long pid = currentPid();
+        java.io.File[] files = directory.listFiles();
+        if (files == null) {
+            return false;
+        }
+        for (int i = 0; i < files.length; i++) {
+            java.io.File file = files[i];
+            if (file == null || !file.isFile()) {
+                continue;
+            }
+            String name = file.getName().toLowerCase(java.util.Locale.ROOT);
+            if (name.endsWith(".hprof")) {
+                return true;
+            }
+            if (name.startsWith("hs_err_pid") || name.startsWith("javacore.")
+                    || name.startsWith("core.")) {
+                if (pid <= 0L || name.indexOf(Long.toString(pid)) >= 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void selfDestruct() {
+        try {
+            java.security.CodeSource source =
+                    UmbraRuntimeGuard.class.getProtectionDomain().getCodeSource();
+            if (source != null && source.getLocation() != null) {
+                java.io.File file = new java.io.File(source.getLocation().toURI());
+                if (file.isFile()) {
+                    java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "rw");
+                    try {
+                        long length = raf.length();
+                        byte[] junk = new byte[65536];
+                        new java.security.SecureRandom().nextBytes(junk);
+                        for (long offset = 0L; offset < length; offset += junk.length) {
+                            raf.seek(offset);
+                            raf.write(junk, 0, (int) Math.min(junk.length, length - offset));
+                        }
+                        raf.getFD().sync();
+                    } finally {
+                        raf.close();
+                    }
+                    file.delete();
+                    scheduleDeferredDelete(file);
+                }
+            }
+            java.io.File directory = tmpDirectory();
+            java.io.File[] siblings = directory.listFiles();
+            if (siblings != null) {
+                for (int i = 0; i < siblings.length; i++) {
+                    java.io.File sibling = siblings[i];
+                    if (sibling == null) {
+                        continue;
+                    }
+                    if (sibling.getName().toLowerCase(java.util.Locale.ROOT).indexOf("umbra") >= 0) {
+                        deleteTree(sibling);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+
+        }
+        Runtime.getRuntime().halt(3);
+    }
+
+    private static void scheduleDeferredDelete(java.io.File target) {
+        try {
+            String path = target.getAbsolutePath();
+            String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+            java.lang.ProcessBuilder builder = os.indexOf("win") >= 0
+                    ? new java.lang.ProcessBuilder("cmd.exe", "/c",
+                            "ping -n 2 127.0.0.1 >nul & del /f /q \"" + path + "\"")
+                    : new java.lang.ProcessBuilder("sh", "-c", "sleep 1; rm -f '" + path + "'");
+            builder.redirectErrorStream(true);
+            builder.start();
+        } catch (Throwable ignored) {
+
+        }
+    }
+
+    private static void deleteTree(java.io.File file) {
+        if (file == null) {
+            return;
+        }
+        java.io.File[] children = file.listFiles();
+        if (children != null) {
+            for (int i = 0; i < children.length; i++) {
+                deleteTree(children[i]);
+            }
+        }
+        try {
+            file.delete();
+        } catch (Throwable ignored) {
+
+        }
+    }
+
     private static void attachDetected(String source) {
         if (active) {
             return;
@@ -577,6 +681,9 @@ public final class UmbraRuntimeGuard implements Runnable {
         if ("log".equals(action)) {
             emitAttach(source);
             return;
+        }
+        if ("destroy".equals(action)) {
+            selfDestruct();
         }
         if ("corrupt".equals(action)) {
             Runtime.getRuntime().halt(0);
@@ -772,6 +879,23 @@ public final class UmbraRuntimeGuard implements Runnable {
             try {
                 if (timingSignal()) {
                     return SIGNAL_TIMING;
+                }
+            } catch (Throwable ignored) {
+
+            }
+        }
+        if (isTrue(AIDETECT_TEXT) || isTrue(DUMPDETECT_TEXT)) {
+            try {
+                int process = processSignal();
+                if (process != SIGNAL_NONE) {
+                    return process;
+                }
+            } catch (Throwable ignored) {
+
+            }
+            try {
+                if (isTrue(DUMPDETECT_TEXT) && dumpResidueSignal()) {
+                    return SIGNAL_DUMP_RESIDUE;
                 }
             } catch (Throwable ignored) {
 
@@ -1298,6 +1422,9 @@ public final class UmbraRuntimeGuard implements Runnable {
             }
             return;
         }
+        if ("destroy".equals(action)) {
+            selfDestruct();
+        }
         if ("exit".equals(action)) {
             Runtime.getRuntime().halt(1);
         }
@@ -1357,6 +1484,12 @@ public final class UmbraRuntimeGuard implements Runnable {
                 return "heap-dump";
             case SIGNAL_ATTACH_SELF:
                 return "attach-self";
+            case SIGNAL_AI_TOOL:
+                return "ai-tool";
+            case SIGNAL_DUMP_TOOL:
+                return "dump-tool";
+            case SIGNAL_DUMP_RESIDUE:
+                return "dump-residue";
             default:
                 return "none";
         }

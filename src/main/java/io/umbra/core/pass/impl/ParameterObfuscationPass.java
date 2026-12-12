@@ -30,44 +30,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Method parameter obfuscation with a packed key carrier.
- *
- * <p>Eligible private methods get one extra trailing {@code long}. That value is
- * not a decorative constant: it carries three fields and the method head
- * unpacks them into new locals:</p>
- *
- * <pre>
- *   bits 63..56  site index   (per call site, so two calls never carry the same value)
- *   bits 55..48  method index (per protected method)
- *   bits 47..00  rolling key material
- * </pre>
- *
- * <p>The unpacked values guard a genuinely unreachable dead block through an
- * always-true comparison that no decompiler can fold without evaluating the
- * carrier, so the parameter is read on every execution path. Direct call sites
- * are rewritten to push their own carrier, which keeps the parameter alive and
- * makes each call site unique.</p>
- *
- * <p>Exemptions are strict: only private methods, never {@code <init>}/{@code main},
- * never a method referenced through a {@code MethodHandle}/{@code invokedynamic}
- * bootstrap, never a name that appears in a reflective lookup, and never a
- * method the rule set keeps.</p>
- */
 public final class ParameterObfuscationPass implements Pass {
 
-    /** Where the site index starts inside the carrier long. */
     private static final int SITE_SHIFT = 56;
-    /** Where the method index starts inside the carrier long. */
+
     private static final int METHOD_SHIFT = 48;
-    /** Low bits reserved for key material. */
+
     private static final long PAYLOAD_MASK = 0xFFFFFFFFFFFFL;
 
     private static final long INDEX_MASK = 0xFFL;
 
     @Override
     public String name() {
-        return "parameter-obfuscation";
+        return "parameter-encoding";
     }
 
     @Override
@@ -237,9 +212,6 @@ public final class ParameterObfuscationPass implements Pass {
         head.add(new InsnNode(Opcodes.IAND));
         head.add(new VarInsnNode(Opcodes.ISTORE, methodSlot));
 
-        // Always-true guard: (key >>> 63 & 1) is 0 or 1, so it can never equal 2.
-        // The parameter is therefore read on every path and the dead block below
-        // is unreachable, but a decompiler cannot prove that without the carrier.
         head.add(new VarInsnNode(Opcodes.LLOAD, keySlot));
         head.add(new LdcInsnNode(Integer.valueOf(63)));
         head.add(new InsnNode(Opcodes.LUSHR));
@@ -315,11 +287,6 @@ public final class ParameterObfuscationPass implements Pass {
         return desc.substring(0, close) + "J" + desc.substring(close);
     }
 
-    /**
-     * Moves every local-variable slot at or above {@code from} by {@code delta}
-     * so the appended long parameter has room, and keeps the local-variable
-     * table in sync.
-     */
     private static void shiftLocalSlots(MethodNode method, int from, int delta) {
         if (method.instructions != null) {
             for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
@@ -389,11 +356,6 @@ public final class ParameterObfuscationPass implements Pass {
         }
     }
 
-    /**
-     * Member names handed to a reflective lookup near the call site. A method
-     * whose name shows up there must keep its signature, because the lookup
-     * resolves it by descriptor.
-     */
     private static Set<String> scanReflectiveNames(PassContext context) {
         Set<String> names = new LinkedHashSet<String>();
         for (ClassNode node : context.classes().classes().values()) {

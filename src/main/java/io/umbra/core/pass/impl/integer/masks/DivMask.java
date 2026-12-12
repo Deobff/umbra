@@ -6,14 +6,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * {@code num / value}.
- *
- * <p>Port of {@code polymorph/semi/impl/DivMask.java}: division truncates and is
- * therefore not invertible, so {@code applyInverse} is missing on purpose.
- * {@code insns()} is {@code push(value); IDIV}; a zero operand throws
- * {@link ArithmeticException} on both sides, exactly like the donor.</p>
- */
 public final class DivMask extends IntMask<DivMask> {
     @Override
     public int apply(int num) {

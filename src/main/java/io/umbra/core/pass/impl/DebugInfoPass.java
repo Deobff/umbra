@@ -23,13 +23,11 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** Removes source/debug metadata according to {@code debugInfo} settings. */
 public final class DebugInfoPass implements Pass {
 
     private static final String KOTLIN_METADATA = "Lkotlin/Metadata;";
     private static final String KOTLIN_DEBUG = "Lkotlin/coroutines/jvm/internal/DebugMetadata;";
 
-    /** Line number handling: {@code keep} (default), {@code scramble} or {@code delete}. */
     public static final String LINE_NUMBERS_OPTION = "lineNumbers";
     public static final String LINE_NUMBERS_KEEP = "keep";
     public static final String LINE_NUMBERS_SCRAMBLE = "scramble";
@@ -75,9 +73,7 @@ public final class DebugInfoPass implements Pass {
                 AsmUtil.removeAnnotation(node, KOTLIN_METADATA);
                 AsmUtil.removeAnnotation(node, KOTLIN_DEBUG);
             }
-            // An explicit scramble keeps the source file name: without it the JVM
-            // prints "(Unknown Source)" and the line number never reaches the stack,
-            // which would make the retrace map useless. keep/delete are unchanged.
+
             if (options.removeSourceFile() && scrambler == null) {
                 node.sourceFile = null;
                 node.sourceDebug = null;
@@ -135,7 +131,6 @@ public final class DebugInfoPass implements Pass {
         context.log().info("debug-info: cleaned %d classes", classes);
     }
 
-    /** Reads the new option, falling back to the historical debugInfo key. */
     static String lineNumberMode(PassContext context) {
         String value = context.config().option(LINE_NUMBERS_OPTION,
                 context.config().option("debugInfo.lineNumbers", LINE_NUMBERS_KEEP));
@@ -162,11 +157,6 @@ public final class DebugInfoPass implements Pass {
         return removed;
     }
 
-    /**
-     * Writes {@code <output>.linemap} once the archive exists, because only then are
-     * the class and member renames final. The records hold original names; the
-     * renames are read from the shared mapping set at write time.
-     */
     private static void registerLineMap(final PassContext context, final List<LineRecord> records) {
         context.postProcessors().add(new OutputPostProcessor() {
             @Override
@@ -195,7 +185,6 @@ public final class DebugInfoPass implements Pass {
         });
     }
 
-    /** One scrambled line entry: original coordinates plus the new line numbers. */
     static final class LineRecord {
         final String className;
         final String methodName;
@@ -213,15 +202,6 @@ public final class DebugInfoPass implements Pass {
         }
     }
 
-    /**
-     * line scramble.
-     *
-     * <p>Entries keep their order inside a method; only the absolute numbers move.
-     * A source line that was already assigned a number keeps it (one old line may
-     * own several new ones), the remaining entries are shuffled and receive the
-     * unused numbers below the reserved range first, then fresh ones above it. The
-     * shuffled order is what breaks the "line 12 is before line 13" reading.</p>
-     */
     static final class LineScrambler {
 
         private final Random random;

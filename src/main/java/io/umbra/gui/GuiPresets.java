@@ -6,19 +6,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * The GUI presets. They only populate switch states; every value is editable
- * afterwards and the selector flips to "Custom" as soon as a switch changes.
- *
- * <p>Preset names mirror the CLI presets (light, balanced, aggressive, maximum,
- * nocturne). Strength scalars that have no switch (string strength, decompiler
- * noise level, MBA) are emitted as extra advanced options so a GUI run matches
- * the CLI equivalent closely.</p>
- */
 public final class GuiPresets {
 
     public static final List<String> NAMES = Collections.unmodifiableList(Arrays.asList(
-            "Light", "Balanced", "Aggressive", "Maximum", "Nocturne", "Custom"));
+            "Light", "Balanced", "Aggressive", "Maximum", "Method Shadowing", "Custom"));
 
     public static final String DEFAULT = "Balanced";
 

@@ -12,14 +12,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * The catalogue of configuration groups and toggles shown in the left column.
- *
- * <p>Each toggle is a pure option mapping: the on/off state translates into one
- * {@code key=value} pair of the advanced option map, which keeps the GUI, the
- * YAML configuration and the CLI on one shared representation. A {@code null}
- * key marks a GUI-only switch ({@code Verify output}).</p>
- */
 public final class GuiSwitches {
 
     public enum Kind {
@@ -104,14 +96,14 @@ public final class GuiSwitches {
                 toggle("exceptions", "Exception obfuscation", "exceptionObfuscation.enabled", true)));
 
         groups.add(group("Virtualization", false,
-                toggle("vm2", "Virtualize methods (VM2)", "methodVirtualization.enabled", true),
+                toggle("vm2", "Virtualize methods (stack VM) (stack VM)", "methodVirtualization.enabled", true),
                 toggle("fusion", "VM2 superinstructions", "vm2.fusion", true),
                 toggle("semanticCodes", "VM2 per-payload opcodes", "vm2.semanticCodes", true),
                 toggle("localCallIds", "VM2 local call ids", "vm2.localCallIds", true),
                 toggle("perPayloadOpcodes", "VM2 per-payload dispatch",
                         "vm2.perPayloadOpcodes", true),
-                toggle("nocturne", "Nocturne engine", "nocturne.enabled", false),
-                toggle("nocturneCompatible", "Nocturne + body passes",
+                toggle("nocturne", "Method shadowing", "nocturne.enabled", false),
+                toggle("nocturneCompatible", "Method shadowing + body passes",
                         "nocturne.compatible", false)));
 
         groups.add(group("Native", false,
@@ -147,10 +139,8 @@ public final class GuiSwitches {
                 toggle("watermarkBlind", "RSA-blind watermark", "watermark.blind", true),
                 toggle("minecraft", "Minecraft auto-adaptation", "minecraft.enabled", true)));
 
-        // Ported layers stay collapsed and off: the engine treats every one of them
-        // as opt-in, so the console must not enable them by accident.
         groups.add(group("Ported layers", false,
-                toggle("salt", "Salt system", "salt.enabled", false),
+                toggle("salt", "Build binding salt", "salt.enabled", false),
                 toggle("saltParams", "Salt method parameters", "salt.methodParams", false),
                 toggle("polyStrings", "Polymorphic string decoders", "polyStrings.enabled", false),
                 toggle("integerMasks", "Polymorphic integer masks", "integer.masks", false),

@@ -22,37 +22,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/**
- * Decompiler-noise pass: adds JVM-legal metadata that the JVM verifier ignores
- * but decompilers/analysers may mishandle (unknown attributes, inconsistent
- * debug tables, deliberately unusual generic signatures). Kept opt-out and
- * verifier-safe: classes must still load and run on JDK 8/21/26.
- *
- * <p>Levels are cumulative and controlled by
- * {@code decompilerNoise.level} (1..4, default 1). Levels 1..3 are exactly the
- * profile implemented by {@link ClassNoise} (see {@code docs/NOISE.md}); level 4
- * is the new hostile profile implemented here on top of level 3:</p>
- * <ul>
- *   <li>bigger bounded junk budgets and oversized truncated
- *       {@code SourceDebugExtension} tables;</li>
- *   <li>a bogus {@code EnclosingMethod} attribute so the class looks like a
- *       local/anonymous class to CFR/Procyon/FernFlower/JD;</li>
- *   <li>a self {@code InnerClasses} entry that makes the class look anonymous,
- *       on top of the phantom entries added at level 2;</li>
- *   <li>phantom declared exceptions (JVM does not resolve them at load/link,
- *       only {@code getExceptionTypes()} does) and duplicate/invalid
- *       {@code MethodParameters} names;</li>
- *   <li>code-only attribute names placed at method/field level with garbage
- *       payloads ({@code LocalVariableTypeTable}, {@code LineNumberTable},
- *       {@code StackMapTable}, {@code Code}, ...), additional contradictory
- *       local-variable and line-number rows, and larger junk blobs.</li>
- * </ul>
- *
- * <p>Every addition is metadata the JVM ignores at its location; known
- * attributes are never given a wrong-length payload at their legal location.
- * Output is bounded per class and for the whole archive and is deterministic
- * for a seed.</p>
- */
 public final class DecompilerNoisePass implements Pass {
 
     private static final int LEVEL_V4 = 4;

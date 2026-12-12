@@ -10,16 +10,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Catalogue of the per-mode detailed options shown by the "Mode options" dialog.
- *
- * <p>Every control maps to an option key that the CLI/YAML layer already
- * understands (see {@code docs/OPTIONS.md}); a handful of controls are UI-only
- * (seed, mapping path, verify) because they are not engine options. The list is
- * deliberately flat and string-valued so that the dialog, the left column, the
- * advanced {@code key=value} editor, the prefs file and the YAML round trip all
- * speak the same representation.</p>
- */
 public final class GuiModeOptions {
 
     public enum Kind {
@@ -85,7 +75,12 @@ public final class GuiModeOptions {
         bool("renamer.records", "Rename record components", "renamer.records", false),
                 bool("renamer.repackage", "Repackage classes", "renamer.repackage", true),
                 text("renamer.prefix", "Name prefix", "renamer.prefix", ""),
-                text("renamer.dictionary", "Identifier dictionary", "renamer.dictionary",
+                bool("renamer.chinese", "Chinese identifiers", "renamer.chinese", false),
+            bool("visual.enabled", "Visual decoy comments", "visual.enabled", false),
+            integer("visual.lines", "Visual block lines", "visual.lines", 28, 8, 160, 4),
+            integer("visual.width", "Visual block width", "visual.width", 64, 24, 160, 8),
+            bool("visual.allClasses", "Visual block on every class", "visual.allClasses", true),
+            text("renamer.dictionary", "Identifier dictionary", "renamer.dictionary",
                         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"),
                 integer("renamer.minimumNameLength", "Minimum name length",
                         "renamer.minimumNameLength", 1, 1, 16, 1),
@@ -134,6 +129,8 @@ public final class GuiModeOptions {
                 bool("flowObfuscation.flattening", "Flattening",
                         "flowObfuscation.flattening", true),
                 bool("flow.aggressive", "Aggressive flow", "flow.aggressive", false),
+                bool("flow.keepBalancedLocks", "Keep balanced locks",
+                        "flow.keepBalancedLocks", false),
                 bool("flow.transpose", "Transpose blocks", "flow.transpose", false),
                 bool("flow.bogusRanges", "Bogus exception ranges", "flow.bogusRanges", false),
                 integer("flow.maxBlocks", "Max blocks", "flow.maxBlocks", 512, 32, 4096, 32),
@@ -153,7 +150,8 @@ public final class GuiModeOptions {
                 integer("exception.level", "Noise level", "exception.level", 2, 1, 3, 1)));
 
         groups.add(group("Virtualization",
-                bool("methodVirtualization.enabled", "Virtualize methods",
+                bool("registerVm.enabled", "Register VM backend", "registerVm.enabled", false),
+            bool("methodVirtualization.enabled", "Virtualize methods (stack VM)",
                         "methodVirtualization.enabled", true),
                 integer("methodVirtualization.maxInstructions", "Method budget",
                         "methodVirtualization.maxInstructions", 4000, 500, 20000, 500),
@@ -173,12 +171,14 @@ public final class GuiModeOptions {
                 bool("vm2.localCallIds", "Local call ids", "vm2.localCallIds", true),
                 bool("vm2.perPayloadOpcodes", "Per-payload dispatch",
                         "vm2.perPayloadOpcodes", true),
-                bool("nocturne.enabled", "Nocturne engine", "nocturne.enabled", false),
-                bool("nocturne.compatible", "Nocturne compatible mode",
+                integer("vm2.variants", "VM engine variants", "vm2.variants", 1, 1, 5, 1),
+                text("vm2.isaDomain", "ISA domain", "vm2.isaDomain", ""),
+                bool("nocturne.enabled", "Method shadowing", "nocturne.enabled", false),
+                bool("nocturne.compatible", "Method shadowing compatible mode",
                         "nocturne.compatible", false),
-                enumeration("nocturne.encoding", "Nocturne encoding", "nocturne.encoding",
+                enumeration("nocturne.encoding", "Shadow encoding", "nocturne.encoding",
                         new String[]{"arx", "xor"}, "arx"),
-                integer("nocturne.variants", "Nocturne variants", "nocturne.variants",
+                integer("nocturne.variants", "Shadow variants", "nocturne.variants",
                         3, 2, 4, 1)));
 
         groups.add(group("Native",
@@ -227,11 +227,19 @@ public final class GuiModeOptions {
                         "classEncryption.entry", ""),
                 bool("integrity.enabled", "Startup integrity guard",
                         "integrity.enabled", false),
+                bool("verification.preverify", "Preverify output",
+                        "verification.preverify", false),
                 integer("integrity.level", "Integrity level", "integrity.level", 1, 1, 3, 1),
                 enumeration("integrity.action", "Integrity action", "integrity.action",
                         new String[]{"throw", "exit", "corrupt"}, "throw"),
                 bool("integrity.antiDump", "Integrity anti-dump",
                         "integrity.antiDump", true),
+                bool("classHash.enabled", "Host class hash guard",
+                        "classHash.enabled", false),
+                integer("classHash.sampleRate", "Method sample rate",
+                        "classHash.sampleRate", 8, 1, 64, 1),
+                text("classHash.critical", "Critical methods",
+                        "classHash.critical", "main"),
                 bool("classEncryption.constantPool", "Encrypt constant pool",
                         "classEncryption.constantPool", true),
                 bool("classEncryption.libraryMode", "Sealed library",
@@ -290,9 +298,6 @@ public final class GuiModeOptions {
                 bool("minecraft.enabled", "Minecraft auto-adaptation",
                         "minecraft.enabled", true)));
 
-        // ---------------------------------------------------------------- ported
-        // Layers ported from aidsfuscator / the reference implementation / the reference implementation. All of them
-        // default to off so the dialog matches the engine's opt-in contract.
         groups.add(group("Ported: strings & numbers",
                 bool("polyStrings.enabled", "Polymorphic string decoders",
                         "polyStrings.enabled", false),
@@ -324,7 +329,7 @@ public final class GuiModeOptions {
                         "numberHash.includeLong", false)));
 
         groups.add(group("Ported: salt & flow",
-                bool("salt.enabled", "Salt system", "salt.enabled", false),
+                bool("salt.enabled", "Build binding salt", "salt.enabled", false),
                 bool("salt.class", "Class salt field", "salt.class", true),
                 bool("salt.method", "Method salt local", "salt.method", true),
                 bool("salt.methodParams", "Salt method parameters", "salt.methodParams", false),
@@ -395,7 +400,6 @@ public final class GuiModeOptions {
                 bool("watermark.blind", "RSA-blind watermark", "watermark.blind", true),
                 text("watermark.id", "Watermark id", "watermark.id", ""),
                 bool("watermark.manifest", "Manifest marker", "watermark.manifest", false),
-                text("gui.seed", "Seed", null, "23303"),
                 text("gui.mapping", "Mapping file", null, "")));
 
         GROUPS = Collections.unmodifiableList(groups);

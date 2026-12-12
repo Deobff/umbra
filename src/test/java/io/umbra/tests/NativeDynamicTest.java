@@ -23,35 +23,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/**
- * Umbra 3.1 native dynamic-protection tests.
- *
- * <p>Covered without a real debugger/Frida:</p>
- * <ul>
- *   <li>option/level model and the generated C feature defines,</li>
- *   <li>the generated guard compiles with the local gcc and contains every new
- *       check (thread scan, private executable memory, image guard pages,
- *       randomized code-sample table, timing, handle scan, Linux /proc and
- *       ptrace self-check),</li>
- *   <li>loading levels 1/2/3 in a child JVM on JDK 8/21/26 reports no detection
- *       (zero false positives) and the keyed token challenge matches,</li>
- *   <li>test-only hooks simulate a remote thread, private executable memory, a
- *       suspend/timing gap and a patched code sample; each is detected with the
- *       expected mask bit,</li>
- *   <li>a rebuilt guard library (different bytes) is refused through the
- *       expected-hash check,</li>
- *   <li>Linux parser units for {@code /proc/self/status} and
- *       {@code /proc/self/maps},</li>
- *   <li>latent-bug regressions: OS-aware library suffix, JNI symbol mangling for
- *       {@code $}/unicode class names, non-ASCII compiler working paths and
- *       concurrent guard initialization.</li>
- * </ul>
- *
- * <p>Not simulatable here (documented limitation): a real debugger, a real Frida
- * agent, a real manually mapped module and a real external process handle. Those
- * paths compile; the detection logic is exercised through the synthetic hooks and
- * the exec-memory/remote-thread simulations.</p>
- */
 public final class NativeDynamicTest {
 
     private static final String GCC = "E:\\1111\\bin\\gcc.exe";

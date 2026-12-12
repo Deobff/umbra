@@ -5,7 +5,6 @@ import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/** Pushes the run-time half of a {@link SeedSite}. */
 final class Operands {
 
     private Operands() {

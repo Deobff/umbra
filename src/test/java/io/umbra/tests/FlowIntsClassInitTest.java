@@ -56,25 +56,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Self-test for the flow-ints and class-init-order ports.
- *
- * <p>Fixtures are compiled with the platform javac into memory, so the bytecode
- * under test is real javac output (dense switches, loop headers, duplicated
- * finally blocks, exception ranges) instead of hand-written instruction lists
- * that accidentally avoid every hard shape. Every transformed class is checked
- * with {@link CheckClassAdapter}, defined in a throw-away class loader and
- * compared method by method against the untransformed baseline, including the
- * exception each call throws.</p>
- *
- * <p>Covered: state chaining across if/else, loops, both switch kinds, early
- * returns, nested try/catch/finally, long constants (including the split-mask
- * shape), array lengths and {@code new} dimensions (which must NOT be rewritten),
- * the runtime-table path, the decoy-switch advance, the two-phase "no orphan
- * field" rule, determinism for a fixed seed, and the whole class-init-order
- * surface: dependency edges, cycle reporting, topological order, conservative
- * {@code reorderClinit} and {@code ConstantValue} hoisting.</p>
- */
 public final class FlowIntsClassInitTest {
 
     private static int checks;
@@ -210,8 +191,6 @@ public final class FlowIntsClassInitTest {
         watchdog.start();
     }
 
-    // ---------------------------------------------------------------- fixtures
-
     private static Map<String, byte[]> compileFlowTarget() throws Exception {
         Map<String, String> sources = new LinkedHashMap<String, String>();
         sources.put(TARGET, TARGET_SOURCE);
@@ -262,8 +241,6 @@ public final class FlowIntsClassInitTest {
         return compile(sources);
     }
 
-    // ---------------------------------------------------------------- flow ints
-
     private static void testFlowInts() throws Exception {
         Map<String, byte[]> compiled = compileFlowTarget();
         ClassPool baselinePool = pool(compiled);
@@ -307,9 +284,6 @@ public final class FlowIntsClassInitTest {
         check(!transformedNode.fields.isEmpty(), "flowInts added the state table field");
         check(countIntArrayFields(transformedNode) > 0, "flowInts table is an int[]");
 
-        // Literal constants are counted on a run without the diagnostic guards:
-        // the guards push the expected value back as a literal, which would hide
-        // the drop the transform is supposed to produce.
         ClassNode plainNode = read(runFlowInts(compileFlowTarget(), 0x5EEDF10BL));
         MethodNode bigBefore = method(baselineNode, "bigConstants");
         MethodNode bigAfter = method(plainNode, "bigConstants");
@@ -341,14 +315,6 @@ public final class FlowIntsClassInitTest {
         check(baselineBytes.length > 0, "baseline serialised");
     }
 
-    /**
-     * Two leaders next to each other make a block with no real instruction. The
-     * planner must treat it as transparent: the runtime carries the predecessor's
-     * value straight through, so the successor has to anchor or advance from that
-     * value. This is the shape that broke on the demo jar (a missing anchor meant
-     * a planned state advance never happened and the successor materialised a
-     * constant from the wrong state).
-     */
     private static void testFlowIntsAdjacentLabels() throws Exception {
         ClassNode baselineNode = adjacentLabelClass();
         byte[] baselineBytes = serialize(baselineNode, new Hierarchy());
@@ -387,7 +353,6 @@ public final class FlowIntsClassInitTest {
         }
     }
 
-    /** A method whose block layout contains a label-only block. */
     private static ClassNode adjacentLabelClass() {
         ClassNode node = new ClassNode();
         node.version = Opcodes.V1_8;
@@ -463,7 +428,6 @@ public final class FlowIntsClassInitTest {
         byte[] clinitAfter = clinitBytes(node);
         check(Arrays.equals(clinitBefore, clinitAfter), "rate=0 leaves the initialiser alone");
 
-        // A method the verifier rejects must be skipped, and the class must stay writable.
         Map<String, byte[]> second = compileFlowTarget();
         ClassPool brokenPool = pool(second);
         Hierarchy brokenHierarchy = hierarchy(second);
@@ -514,8 +478,6 @@ public final class FlowIntsClassInitTest {
         new FlowIntsPass().run(context);
         return serialize(pool.getClass("test/FlowIntsTarget"), hierarchy);
     }
-
-    // ------------------------------------------------------------ init order
 
     private static void testClassInitReport() throws Exception {
         PassContext context = orderContext(compileOrderFixtures(), 0x0DE101L, "report");
@@ -601,8 +563,6 @@ public final class FlowIntsClassInitTest {
         check(((Long) readObject(transformed, "hl")).longValue() == 9000000000L,
                 "hl keeps its value");
     }
-
-    // ------------------------------------------------------------- assertions
 
     private static void assertSameBehaviour(Class<?> baseline, Class<?> transformed)
             throws Exception {
@@ -699,8 +659,6 @@ public final class FlowIntsClassInitTest {
         return found == null ? -1L : found.longValue();
     }
 
-    // ------------------------------------------------------------- utilities
-
     private static Map<String, byte[]> compile(Map<String, String> sources) throws Exception {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
@@ -755,7 +713,7 @@ public final class FlowIntsClassInitTest {
             try {
                 manager.close();
             } catch (java.io.IOException ignored) {
-                // closing the in-memory manager cannot fail meaningfully
+
             }
             if (!ok) {
                 StringBuilder errors = new StringBuilder();

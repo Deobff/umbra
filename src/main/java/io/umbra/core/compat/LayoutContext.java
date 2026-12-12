@@ -6,14 +6,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Mutable per-run layout state: detection result, options and the counters that
- * become the {@code layout.*} statistics.
- *
- * <p>One context is attached to each {@link io.umbra.core.model.ClassPool} by
- * {@code Jars.read} and consumed by {@code Jars.write}. It is confined to the
- * run that owns the pool, exactly like the pool itself.</p>
- */
 public final class LayoutContext {
 
     private final JarLayout layout;

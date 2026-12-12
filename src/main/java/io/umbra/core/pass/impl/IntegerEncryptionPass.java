@@ -33,24 +33,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Encrypts {@code int}/{@code long} constants.
- *
- * <p>Two shapes are available:</p>
- *
- * <ul>
- *   <li>{@code string} (default) - the values of one class are packed into a
- *       synthetic {@code String} constant (two chars per int, four per long),
- *       XORed with a per-chunk key, and the call site is reduced to
- *       {@code invokestatic z$d<k>(index)}. The decoder reads the packed chars
- *       back and unmasks them, so no constant folding, algebraic simplification
- *       or {@code ldc}-scanning pass can recover the value: the site carries
- *       only an index and the packed data is not a number in the pool.</li>
- *   <li>{@code xor} - the legacy {@code value ^ key} form, kept for
- *       interfaces (where a mutable static field is illegal) and as an
- *       explicit downgrade.</li>
- * </ul>
- */
 public final class IntegerEncryptionPass implements Pass {
 
     private static final int CHUNK_VALUES = 4096;
@@ -70,17 +52,6 @@ public final class IntegerEncryptionPass implements Pass {
         return context.config().integerEncryption().enabled();
     }
 
-    /**
-     * The deterministic stream every name and key of this pass is drawn from.
-     *
-     * <p>Keys used to come from the shared {@code ctx.random()} chain. That chain is
-     * consumed by every other pass in pipeline order, so the keys silently depended
-     * on how many values the passes before this one happened to draw: two runs with
-     * the same seed agreed on names and structure and drifted on the integer
-     * literals (measured: 23 of 557 entries, every class's chunk key). Deriving the
-     * stream from the seed, a private domain label and the class name makes this
-     * layer reproducible on its own, whatever the passes before it do.</p>
-     */
     private static Random classStream(PassContext context, String className) {
         byte[] material = io.umbra.core.util.BuildRoot.derive(context.config().seed(),
                 "umbra.integer.keys");
@@ -114,10 +85,6 @@ public final class IntegerEncryptionPass implements Pass {
                     & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ANNOTATION | Opcodes.ACC_MODULE)) == 0;
             Random classRandom = classStream(context, node.name);
 
-            // Polymorphic mask chains (aidsfuscator's IntPolymorphStack). The codecs
-            // are built before any payload is written so the per-site chains exist
-            // in site order; a disabled codec consumes no random draws, so a build
-            // that does not opt in stays byte-identical.
             Map<AbstractInsnNode, Integer> maskIds = new IdentityHashMap<AbstractInsnNode, Integer>();
             int intSites = 0;
             int longSites = 0;
@@ -233,7 +200,7 @@ public final class IntegerEncryptionPass implements Pass {
         if (intSites.isEmpty() && longSites.isEmpty()) {
             return new int[] { 0, 0 };
         }
-        String base = "z$" + Integer.toHexString(classRandom.nextInt() | 1);
+        String base = "u$" + Integer.toHexString(classRandom.nextInt() | 1);
         List<FieldNode> fields = new ArrayList<FieldNode>();
         List<MethodNode> accessors = new ArrayList<MethodNode>();
         int packed = 0;
@@ -294,10 +261,7 @@ public final class IntegerEncryptionPass implements Pass {
                     text.append((char) (masked & 0xFFFF));
                 }
             }
-            // Neither the masked value table nor the key may live in a
-            // ConstantValue attribute: both are seeded in <clinit> instead so a
-            // constant-pool dump does not hand over the cipher and the key
-            // side by side.
+
             fields.add(new FieldNode(
                     Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC,
                     fieldNames[chunk], "Ljava/lang/String;", null, null));
@@ -434,7 +398,7 @@ public final class IntegerEncryptionPass implements Pass {
         if (sites.isEmpty()) {
             return 0;
         }
-        String base = "z$a" + Integer.toHexString(classRandom.nextInt() | 1);
+        String base = "u$a" + Integer.toHexString(classRandom.nextInt() | 1);
         String arrName = base + "v";
         String keyName = base + "k";
         String arrDesc = longs ? "[J" : "[I";
@@ -674,7 +638,7 @@ public final class IntegerEncryptionPass implements Pass {
         if (ints.isEmpty() && longs.isEmpty()) {
             return 0;
         }
-        String base = "z$" + Integer.toHexString(classRandom.nextInt() | 1);
+        String base = "u$" + Integer.toHexString(classRandom.nextInt() | 1);
         List<FieldNode> fields = new ArrayList<FieldNode>();
         List<MethodNode> accessors = new ArrayList<MethodNode>();
         int packed = 0;
@@ -697,7 +661,7 @@ public final class IntegerEncryptionPass implements Pass {
         if (sites.isEmpty()) {
             return 0;
         }
-        String base = "z$e" + Integer.toHexString(classRandom.nextInt() | 1);
+        String base = "u$e" + Integer.toHexString(classRandom.nextInt() | 1);
         String fieldName = base + "p";
         String accessorName = base + "a";
         long key = classRandom.nextLong();
@@ -876,7 +840,7 @@ public final class IntegerEncryptionPass implements Pass {
             return 0;
         }
         boolean longs = sites.get(0).longs;
-        String base = "z$n" + Integer.toHexString(classRandom.nextInt() | 1);
+        String base = "u$n" + Integer.toHexString(classRandom.nextInt() | 1);
         String arrName = base + "v";
         String keyName = base + "k";
         String bootName = base + "b";
@@ -991,11 +955,6 @@ public final class IntegerEncryptionPass implements Pass {
         return used;
     }
 
-    /**
-     * Assigns the mask-chain site id of one constant and creates the chain's
-     * encoded payload value. A {@code null} codec means the layer is off, in which
-     * case the original value is returned untouched.
-     */
     private static int maskInt(IntMaskCodec codec, Site site,
                                Map<AbstractInsnNode, Integer> ids) {
         if (codec == null || !codec.enabled()) {
@@ -1022,7 +981,6 @@ public final class IntegerEncryptionPass implements Pass {
         return id.intValue();
     }
 
-    /** Appends the runtime decode chain for one site, if the layer is on. */
     private static void appendDecode(InsnList list, IntMaskCodec codec, Site site, boolean longs) {
         if (codec == null || !codec.enabled()) {
             return;

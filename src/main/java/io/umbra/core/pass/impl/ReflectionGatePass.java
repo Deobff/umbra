@@ -25,38 +25,6 @@ import java.util.Map;
 import java.util.Random;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Opt-in reflection gate (KBox {@code reflectionGate} parity).
- *
- * <p>The pass seals the protected program's classes at run time and routes the
- * reflective lookup call sites that appear <em>inside the protected code</em>
- * through an injected seal class:</p>
- *
- * <ul>
- *   <li>{@code Class.forName(String)} / {@code Class.forName(String, boolean,
- *       ClassLoader)} are replaced by the seal's own lookups, which deny or mask
- *       loading a sealed class from a foreign caller;</li>
- *   <li>{@code Class.getDeclaredMethod/getMethod/getDeclaredMethods/getMethods/
- *       getDeclaredField/getField/getDeclaredFields/getFields/
- *       getDeclaredConstructor(s)/getConstructor(s)} receive the target class as
- *       an explicit first argument and are checked before the real lookup.</li>
- * </ul>
- *
- * <p>"Sealed" classes are the transformed program classes matching
- * {@code reflectionGate.sealed} (default {@code *}). A lookup is allowed when
- * the target is not sealed, the caller is the target class itself, or the
- * caller matches one of {@code reflectionGate.allow} globs. Otherwise
- * {@code reflectionGate.action=deny} throws {@code SecurityException} while
- * {@code mask} throws the lookup's natural not-found exception, so a
- * decompiled/injected caller cannot distinguish a sealed member from a missing
- * one.</p>
- *
- * <p><b>This changes observable semantics</b> (frameworks that reflect across
- * protected classes stop working unless allow-listed), therefore the pass is
- * disabled by default ({@code reflectionGate.enabled=false}) exactly as the
- * plan requires. The seal itself is a normal Java class injected next to the
- * other runtime helpers; no JVM agent, JNI or Unsafe is involved.</p>
- */
 public final class ReflectionGatePass implements Pass {
 
     private static final String SEALED_SPEC = "@@SEALED@@";
@@ -68,7 +36,7 @@ public final class ReflectionGatePass implements Pass {
 
     @Override
     public String name() {
-        return "reflection-gate";
+        return "reflection-call-gate";
     }
 
     @Override
@@ -188,6 +156,7 @@ public final class ReflectionGatePass implements Pass {
 
         TemplateInjector.stripDebugInfo(remapped);
         context.classes().addGenerated(remapped);
+        context.classes().markTemplate(remapped.name);
         context.log().debug("reflection-gate: injected seal %s (template %s)", name, SEAL_REFERENCE);
         return name;
     }

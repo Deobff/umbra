@@ -14,10 +14,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Locates a C toolchain (gcc/clang/cc), reads the JNI headers out of the running
- * JDK and compiles the generated translation unit into a shared library.
- */
 public final class NativeCompiler {
 
     private static final long COMPILE_TIMEOUT_SECONDS = 180L;
@@ -63,7 +59,18 @@ public final class NativeCompiler {
             return null;
         }
         List<String> candidates = new ArrayList<String>(Arrays.asList(
-                "gcc", "cc", "clang", "g++", "clang++", "tcc"));
+                "zig", "zig.exe"));
+        String userHome = System.getProperty("user.home");
+        if (userHome != null) {
+            candidates.add(userHome + "/Downloads/zig/zig.exe");
+            candidates.add(userHome + "/zig/zig.exe");
+            candidates.add(userHome + "/scoop/shims/zig.exe");
+        }
+        candidates.add("C:/zig/zig.exe");
+        candidates.add("C:/Program Files/zig/zig.exe");
+        String bundledZig = toolPath("zig", "zig.exe");
+        if (bundledZig != null) candidates.add(bundledZig);
+        candidates.addAll(Arrays.asList("gcc", "clang", "cc", "g++", "clang++", "tcc"));
         if (File.separatorChar == '\\') {
             candidates.add("C:/Program Files/Zulu/zulu-8/bin/gcc.exe");
         }
@@ -72,12 +79,115 @@ public final class NativeCompiler {
                 return candidate;
             }
         }
+        return searchZigUnderDownloads(log);
+    }
+
+    private static String searchZigUnderDownloads(Log log) {
+        String userHome = System.getProperty("user.home");
+        if (userHome == null) {
+            return null;
+        }
+        File downloads = new File(userHome, "Downloads");
+        File[] entries = downloads.listFiles();
+        if (entries == null) {
+            return null;
+        }
+        Arrays.sort(entries);
+        for (File entry : entries) {
+            if (!entry.isDirectory() || !entry.getName().toLowerCase(java.util.Locale.ROOT).startsWith("zig")) {
+                continue;
+            }
+            File zig = new File(entry, "zig.exe");
+            if (zig.isFile() && works(zig.getAbsolutePath())) {
+                return zig.getAbsolutePath();
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasZigLib(String compiler) {
+        File file = new File(compiler);
+        File base = file.isAbsolute() ? file.getParentFile() : null;
+        if (base == null) {
+            return true;
+        }
+        File lib = new File(base, "lib");
+        return new File(lib, "std").isDirectory()
+                && new File(lib, "std" + File.separator + "std.zig").isFile()
+                || new File(lib, "std").isDirectory();
+    }
+
+    public static boolean isZig(String compiler) {
+        if (compiler == null) {
+            return false;
+        }
+        String name = compiler.trim().toLowerCase(java.util.Locale.ROOT);
+        return name.endsWith("zig") || name.endsWith("zig.exe");
+    }
+
+    private static String zigTarget(String target) {
+        if ("linux".equals(target)) {
+            return "x86_64-linux-gnu";
+        }
+        if ("macos".equals(target)) {
+            return "x86_64-macos";
+        }
+        return "x86_64-windows-gnu";
+    }
+
+    private static void pinPeTimestamp(Path library) {
+        try {
+            byte[] data = Files.readAllBytes(library);
+            if (data.length < 0x40 || data[0] != 'M' || data[1] != 'Z') {
+                return;
+            }
+            int lfanew = (data[0x3C] & 0xFF) | ((data[0x3D] & 0xFF) << 8)
+                    | ((data[0x3E] & 0xFF) << 16) | ((data[0x3F] & 0xFF) << 24);
+            int stamp = lfanew + 8;
+            if (lfanew <= 0 || stamp + 4 > data.length) {
+                return;
+            }
+            data[stamp] = 0;
+            data[stamp + 1] = 0;
+            data[stamp + 2] = 0;
+            data[stamp + 3] = 0;
+            Files.write(library, data);
+        } catch (IOException ignored) {
+
+        }
+    }
+
+    private static File installationRoot() {
+        try {
+            File code = new File(NativeCompiler.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI());
+            File base = code.isDirectory() ? code : code.getParentFile();
+            return base;
+        } catch (Exception unavailable) {
+            return null;
+        }
+    }
+
+    private static String toolPath(String... parts) {
+        File base = installationRoot();
+        if (base == null) return null;
+        for (int up = 0; up < 3 && base != null; up++) {
+            File candidate = base;
+            for (String part : parts) candidate = new File(candidate, part);
+            if (candidate.isFile() && works(candidate.getAbsolutePath())) {
+                return candidate.getAbsolutePath();
+            }
+            base = base.getParentFile();
+        }
         return null;
     }
 
     private static boolean works(String compiler) {
+        if (isZig(compiler) && !hasZigLib(compiler)) {
+            return false;
+        }
         try {
-            ProcessBuilder builder = new ProcessBuilder(compiler, "--version");
+            ProcessBuilder builder = new ProcessBuilder(compiler, isZig(compiler) ? "version" : "--version");
             builder.redirectErrorStream(true);
 
             File sink = File.createTempFile(randomToken(), ".txt");
@@ -119,6 +229,12 @@ public final class NativeCompiler {
             homes.add(envHome.trim());
         }
         homes.add("C:/Program Files/Zulu/zulu-8");
+        File bundled = installationRoot();
+        if (bundled != null) {
+            homes.add(new File(bundled, "tools/jni").getAbsolutePath());
+            File parent = bundled.getParentFile();
+            if (parent != null) homes.add(new File(parent, "tools/jni").getAbsolutePath());
+        }
         for (String home : homes) {
             candidates.add(home + File.separator + "include");
             candidates.add(home + File.separator + "include" + File.separator + "win32");
@@ -154,8 +270,14 @@ public final class NativeCompiler {
     public static List<String> command(String compiler, Path source, Path library, String target,
                                        String extraFlags, boolean reproducible) {
         List<String> command = new ArrayList<String>();
+        boolean zig = isZig(compiler);
         command.add(compiler);
         String normalized = target == null ? "windows" : target.trim().toLowerCase(java.util.Locale.ROOT);
+        if (zig) {
+            command.add("cc");
+            command.add("-target");
+            command.add(zigTarget(normalized));
+        }
         if ("linux".equals(normalized)) {
             command.add("-shared");
             command.add("-fPIC");
@@ -164,11 +286,12 @@ public final class NativeCompiler {
             command.add("-fPIC");
         } else {
             command.add("-shared");
-            command.add("-static-libgcc");
-
-            command.add("-Wl,--image-base,0x10000000");
-            if (reproducible) {
-                command.add("-Wl,--no-insert-timestamp");
+            if (!zig) {
+                command.add("-static-libgcc");
+                command.add("-Wl,--image-base,0x10000000");
+                if (reproducible) {
+                    command.add("-Wl,--no-insert-timestamp");
+                }
             }
         }
         command.add(optimizationLevel(source));
@@ -232,6 +355,9 @@ public final class NativeCompiler {
             }
             int exit = finished ? process.exitValue() : -1;
             boolean ok = finished && exit == 0 && Files.isRegularFile(library);
+            if (ok && reproducible && "windows".equals(target)) {
+                pinPeTimestamp(library);
+            }
             return new Result(ok, library, render(command), output, System.currentTimeMillis() - start);
         } catch (IOException e) {
             return new Result(false, library, render(command), String.valueOf(e),

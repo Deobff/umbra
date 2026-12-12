@@ -14,50 +14,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Writes a class, restoring method bodies that the obfuscator pushed past the
- * point where ASM can compute their stack map frames.
- *
- * <p>A JVM method may not exceed 65535 bytes of bytecode, and ASM budgets its
- * frame computation relative to the method size. The body passes (flow
- * obfuscation, flattening, exception wrapping, string/constant replacement) grow
- * methods by a factor, and on an artifact that already carries near-limit methods
- * one of them crosses the line. Until now that surfaced only at write time as
- * {@code LimitExceededException: Too many operations} from
- * {@code MethodWriter.computeAllFrames}, which aborted the whole run at 92% - a
- * 1559-class input lost to one generated class.</p>
- *
- * <p>The guard retries the write on a ladder: first with the single biggest
- * method restored to its pre-obfuscation body, then with the biggest 8, 64 and
- * finally every method that has a pre-obfuscation body. Restored bodies are
- * remapped into the current name space, so class and member references stay
- * valid and the class keeps its new name, its fields and every transform that is
- * not a method body. When even that does not fit, the whole class is written as
- * it was before obfuscation (renamed only) with its own stack map frames. Every
- * recovery is logged as a warning, so a weakened method is never silent.</p>
- */
 public final class UmbraMethodGuard {
 
-    /** Escalating number of method bodies restored before a retry. */
     private static final int[] LADDER = {1, 8, 64, Integer.MAX_VALUE};
 
-    /** How many restored methods the warning names. */
     private static final int NAME_LIMIT = 3;
 
     private UmbraMethodGuard() {
     }
 
-    /**
-     * Serializes {@code node}, recovering from the per-method size limit.
-     *
-     * @param node      the class as every pass left it (final names, final descriptors)
-     * @param pool      source of the pre-obfuscation bytes
-     * @param rename    the renamer mapping, used to remap a restored method body
-     * @param hierarchy hierarchy used by the writer's frame computation
-     * @param log       run log; every recovery is reported as a warning
-     * @return the class bytes
-     * @throws RuntimeException the original failure when no recovery fits
-     */
     public static byte[] toBytes(ClassNode node, ClassPool pool, ClassRenameMap rename,
                                  Hierarchy hierarchy, Log log) {
         RuntimeException first;
@@ -87,9 +52,7 @@ public final class UmbraMethodGuard {
                         stillTooLarge.getClass().getName());
             }
         }
-        // Last resort: the class exactly as it was before any pass ran, renamed to
-        // its final name and written with its own stack map frames. It is a valid
-        // class file by construction because the input archive loaded.
+
         ClassNode pristine = pristine(node.name, pool, rename);
         if (pristine != null) {
             try {
@@ -128,13 +91,6 @@ public final class UmbraMethodGuard {
                 node.name, Integer.valueOf(restored.size()), names);
     }
 
-    /**
-     * Restores method bodies until {@code target} methods are restored, reading the
-     * pre-obfuscation bytes fresh each round so no ASM label is reused across
-     * writers.
-     *
-     * @return true when this round restored at least one more body
-     */
     private static boolean restoreStep(ClassNode node, ClassPool pool, ClassRenameMap rename,
                                        List<MethodNode> candidates, int target, Set<String> restored) {
         if (restored.size() >= target) {
@@ -164,7 +120,6 @@ public final class UmbraMethodGuard {
         return changed;
     }
 
-    /** The methods that cost the most to serialize, biggest first. */
     private static List<MethodNode> byDescendingSize(ClassNode node) {
         List<MethodNode> methods = new ArrayList<MethodNode>(node.methods);
         Collections.sort(methods, new Comparator<MethodNode>() {
@@ -176,7 +131,6 @@ public final class UmbraMethodGuard {
         return methods;
     }
 
-    /** Re-reads the class as it was before any pass ran, in the current name space. */
     private static ClassNode pristine(String className, ClassPool pool, ClassRenameMap rename) {
         byte[] bytes = pool.originalBytes(className);
         if (bytes == null) {
@@ -201,11 +155,6 @@ public final class UmbraMethodGuard {
         return null;
     }
 
-    /**
-     * Swaps the body of {@code target} for the one of {@code source}. Frames are not
-     * copied because the writer recomputes them; the attributes that describe the
-     * instructions travel with the body so the class stays consistent.
-     */
     private static void restoreBody(MethodNode target, MethodNode source) {
         target.instructions = source.instructions;
         target.tryCatchBlocks = source.tryCatchBlocks;

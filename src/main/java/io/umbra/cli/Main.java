@@ -5,9 +5,6 @@ import io.umbra.core.config.ConfigException;
 import io.umbra.core.config.ConfigLoader;
 import io.umbra.core.config.Presets;
 import io.umbra.core.config.UmbraConfig;
-import io.umbra.core.enterprise.LicenseException;
-import io.umbra.core.enterprise.LicenseInfo;
-import io.umbra.core.enterprise.LicenseValidator;
 import io.umbra.core.enterprise.MappingDiff;
 import io.umbra.core.enterprise.WatermarkTracer;
 import io.umbra.core.retrace.LineMap;
@@ -27,20 +24,24 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Command-line entry point. */
 public final class Main {
 
-    private static final String VERSION = "3.4.1";
+    private static final String VERSION = "3.4.2";
 
     private Main() {
     }
 
     public static void main(String[] args) {
 
+        if (args.length > 1 && "protect".equals(args[0])) {
+            String[] shifted = new String[args.length];
+            shifted[0] = "--protect";
+            System.arraycopy(args, 1, shifted, 1, args.length - 1);
+            args = shifted;
+        }
         if (args.length == 0 || "gui".equals(args[0]) || "--gui".equals(args[0])) {
             if (!launchConsole()) {
-                // launchConsole printed what is missing; the reason line keeps a
-                // double-clicked start from dying in silence.
+
                 System.out.println("[ERROR] The desktop console could not be started "
                         + "(see the notes above). Run the engine directly with "
                         + "java -jar umbra.jar -i <input.jar> -o <output.jar> instead.");
@@ -157,14 +158,6 @@ public final class Main {
             FailureReport.attachLog(log);
             FailureReport.fact("version", VERSION);
 
-            if (parsed.config == null && (parsed.license != null || parsed.requireLicense)) {
-                if (parsed.license == null) {
-                    System.err.println("Enterprise license required but --license was not provided");
-                    System.exit(3);
-                }
-                validateCliLicense(parsed.license, parsed.licenseKey, parsed.requireLicense, log);
-            }
-
             UmbraConfig config = buildConfig(parsed, log);
             if (!Files.exists(config.input())) {
                 throw new ConfigException("Input does not exist: " + config.input());
@@ -186,10 +179,10 @@ public final class Main {
             UmbraEngine engine = new UmbraEngine(log);
             EngineResult result = engine.run(config, progress);
 
-            if (!result.dryRun()) {
+            {
                 System.out.println("Umbra finished: " + result.classes() + " classes, "
                         + result.resources() + " resources in " + result.millis() + " ms");
-                if (parsed.verify) {
+                if (parsed.verify || config.optionBool("verification.preverify", false)) {
                     FailureReport.phase("verify");
                     List<String> errors = UmbraVerifier.verify(config.output(), config.libraries());
                     if (errors.isEmpty()) {
@@ -216,18 +209,6 @@ public final class Main {
         }
     }
 
-    /**
-     * Turns any failure of the run into one reason the user can act on.
-     *
-     * <p>Before this existed a failed run printed a single line on stderr (and an
-     * {@link Error} was not caught at all), so the desktop console - which only
-     * shows the child's stdout - reported "finished with exit 1" with no reason,
-     * and nothing was left behind to look at afterwards. This prints a reason on
-     * BOTH streams (stdout for the console and the plugins, stderr for scripts),
-     * names the phase/pass that failed, prints an actionable hint and writes a
-     * failure report next to the output with the full stack, the effective
-     * options, the environment and the tail of the run log.</p>
-     */
     private static void handleFailure(Throwable failure, Args parsed, String[] argv) {
         int code = 1;
         boolean showUsage = false;
@@ -236,9 +217,6 @@ public final class Main {
             summary = "Configuration error: " + describe(failure);
             showUsage = true;
             FailureReport.phase("configuration");
-        } else if (failure instanceof LicenseException) {
-            summary = "License error: " + describe(failure);
-            code = 3;
         } else if (failure instanceof java.util.concurrent.CancellationException) {
             summary = "Umbra cancelled";
             code = 130;
@@ -274,8 +252,7 @@ public final class Main {
             } else {
                 reason.append(" -- ").append(FailureReport.hint(failure));
             }
-            // stdout too: the desktop console reads only the child's stdout, so the
-            // reason has to be on that stream as well as on stderr.
+
             System.out.println(reason.toString());
             System.out.flush();
         } catch (Throwable reporterFailure) {
@@ -288,7 +265,6 @@ public final class Main {
         System.exit(code);
     }
 
-    /** Prints the verification failures with a reason and a report, then exits 2. */
     private static void failVerification(List<String> errors, Args parsed, String[] argv) {
         System.err.println("Verification failed for " + errors.size() + " class(es):");
         for (String error : errors) {
@@ -343,12 +319,8 @@ public final class Main {
         if (parsed.preset != null) {
             FailureReport.fact("preset", parsed.preset);
         }
-        if (parsed.seed != null) {
-            FailureReport.fact("seed", parsed.seed.toString());
-        }
     }
 
-    /** The command line as the user typed it, or the one recorded at the start. */
     private static String commandLine(String[] argv) {
         String recorded = FailureReport.fact("command");
         if (recorded != null && !recorded.isEmpty()) {
@@ -379,26 +351,6 @@ public final class Main {
         return message;
     }
 
-    private static void validateCliLicense(String licenseFile, String keyFile, boolean require, Log log) {
-        LicenseInfo license;
-        try {
-            license = LicenseValidator.validate(Paths.get(licenseFile),
-                    keyFile == null ? null : Paths.get(keyFile));
-        } catch (java.io.IOException e) {
-            System.err.println("License error: " + e.getMessage());
-            System.exit(3);
-            return;
-        }
-        if (license.isValid()) {
-            log.info("License: %s", license);
-        } else {
-            log.warn("License problem: %s", license.error());
-            if (require) {
-                System.exit(3);
-            }
-        }
-    }
-
     private static void validateRunConfiguration(UmbraConfig config, Args args) throws ConfigException {
         if (!args.allowInPlace) {
             try {
@@ -419,9 +371,6 @@ public final class Main {
                 || config.antiLlm().wrapperLayers() < 0) {
             throw new ConfigException("--anti-llm counts/layers must be >= 0");
         }
-        if (config.authGate().timeoutMs() < 0) {
-            throw new ConfigException("--auth-timeout must be >= 0");
-        }
         if (config.renamer().minimumNameLength() < 0) {
             throw new ConfigException("--min-name-length must be >= 0");
         }
@@ -438,15 +387,24 @@ public final class Main {
             base = ConfigLoader.load(configPath, false);
         } else {
             UmbraConfig.Builder builder = new UmbraConfig.Builder();
-            if (args.input == null || (args.output == null && !args.dryRun)) {
+            if (args.input == null || (args.output == null && !args.autoOut)) {
                 throw new ConfigException("Either -c <config> or both -i <input> and -o <output> are required"
-                        + (args.input != null ? " (use --dry-run to analyze without -o)" : ""));
+                        + (args.input != null ? " (use --auto-out to avoid -o)" : ""));
             }
             Path input = Paths.get(args.input);
             String inputName = input.getFileName() == null ? "input" : input.getFileName().toString();
-            Path output = args.output == null
-                    ? input.resolveSibling(inputName + ".dry-run")
-                    : Paths.get(args.output);
+            String baseName = inputName.endsWith(".jar") ? inputName.substring(0, inputName.length() - 4) : inputName;
+            Path output;
+            if (args.output != null) {
+                output = Paths.get(args.output);
+                if (Files.isDirectory(output)) output = output.resolve(baseName + "-protected.jar");
+            } else if (args.outDir != null) {
+                Path dir = Paths.get(args.outDir);
+                Files.createDirectories(dir);
+                output = dir.resolve(baseName + "-protected.jar");
+            } else {
+                output = input.resolveSibling(baseName + "-protected.jar");
+            }
             builder.input(input);
             builder.output(output);
             base = builder.build();
@@ -463,11 +421,6 @@ public final class Main {
         }
         if (args.output != null) {
             b.output(Paths.get(args.output));
-        } else if (args.dryRun && base.output() == null && base.input() != null) {
-
-            Path input = base.input();
-            String name = input.getFileName() == null ? "dry-run" : input.getFileName().toString();
-            b.output(input.resolveSibling(name + ".dry-run"));
         }
         for (String library : args.libraries) {
             b.addLibrary(Paths.get(library));
@@ -476,22 +429,6 @@ public final class Main {
             List<String> keep = new ArrayList<String>(base.keep());
             keep.addAll(args.keep);
             b.keep(keep);
-        }
-        if (args.seed != null) {
-            b.seed(args.seed);
-        } else {
-            // Every build draws its own seed unless the caller pins one. Two
-            // archives built from the same seed carry the same key root, so a
-            // single recovery would cover both; a fresh seed per build keeps the
-            // default deployment unique. The value is printed and recorded so any
-            // archive can still be rebuilt bit for bit with --seed <value>.
-            long buildSeed = new java.security.SecureRandom().nextLong();
-            b.seed(buildSeed);
-            FailureReport.fact("seed", Long.toString(buildSeed));
-            if (log != null) {
-                log.info("build seed %d (pass --seed %d to reproduce this archive)",
-                        Long.valueOf(buildSeed), Long.valueOf(buildSeed));
-            }
         }
         Map<String, String> typedSets = new LinkedHashMap<String, String>();
         for (String assignment : args.sets) {
@@ -509,9 +446,6 @@ public final class Main {
             UmbraConfig.applyTypedOverrides(b, typedSets);
 
             base = b.build(false);
-        }
-        if (args.dryRun) {
-            b.dryRun(true);
         }
         if (args.fixedTime) {
             b.preserveTimestamps(false);
@@ -645,62 +579,10 @@ public final class Main {
         if (args.antiDebug) {
             b.antiDebug(true);
         }
-        UmbraConfig.AuthGateOptions gate = base.authGate();
-        boolean gateTouched = args.authGate || args.authServer != null || args.authSoftware != null
-                || args.authTitle != null || args.authNoRegister || args.authCache != null
-                || args.authTimeout != null || !args.authEntries.isEmpty();
-        if (gateTouched) {
-            List<String> gateEntries = new ArrayList<String>(gate.entryPoints());
-            gateEntries.addAll(args.authEntries);
-            gate = new UmbraConfig.AuthGateOptions(
-                    true,
-                    args.authServer == null ? gate.server() : args.authServer,
-                    args.authSoftware == null ? gate.software() : args.authSoftware,
-                    args.authTitle == null ? gate.title() : args.authTitle,
-                    args.authNoRegister ? false : gate.allowRegister(),
-                    args.authCache == null ? gate.cacheFile() : args.authCache,
-                    args.authTimeout == null ? gate.timeoutMs() : args.authTimeout.intValue(),
-                    gateEntries);
-            b.authGate(gate);
-        }
-        UmbraConfig.LicenseOptions license = base.license();
-        String server = args.licenseServer == null ? license.server() : args.licenseServer;
-        if (server.trim().isEmpty()) {
-            String environment = System.getenv("UMBRA_LICENSE_SERVER");
-            if (environment != null) {
-                server = environment.trim();
-            }
-        }
-        boolean licenseEnabled = license.enabled();
-        String licenseFile = license.file();
-        String licenseKey = args.licenseKey == null ? license.publicKey() : args.licenseKey;
-        boolean requireLicense = license.require();
-        List<String> licenseFeatures = license.requiredFeatures();
-        if (args.license != null) {
-            licenseEnabled = true;
-            licenseFile = args.license;
-
-            requireLicense = args.requireLicense || requireLicense;
-        } else if (args.requireLicense) {
-            licenseEnabled = license.enabled() || !license.file().isEmpty();
-            requireLicense = true;
-        }
-        if (!args.licenseFeatures.isEmpty()) {
-            licenseFeatures = args.licenseFeatures;
-
-            requireLicense = true;
-        }
-        b.license(new UmbraConfig.LicenseOptions(licenseEnabled, licenseFile, licenseKey,
-                requireLicense, licenseFeatures, server));
-
         UmbraConfig result = b.build();
-        if (result.authGate().enabled()
-                && (result.authGate().server().isEmpty() || result.authGate().software().isEmpty())) {
-            throw new ConfigException("authGate.server and authGate.software are required when the auth gate is enabled");
-        }
         if (args.verbose) {
-            log.debug("Effective configuration: input=%s output=%s seed=%d preset=%s",
-                    result.input(), result.output(), result.seed(), result.preset());
+            log.debug("Effective configuration: input=%s output=%s preset=%s",
+                    result.input(), result.output(), result.preset());
         }
         return result;
     }
@@ -788,14 +670,28 @@ public final class Main {
     private static void usage() {
         System.out.println("Umbra " + VERSION + " - Java bytecode obfuscator");
         System.out.println();
+        System.out.println("Quick start:");
+        System.out.println("  umbra protect app.jar                    -> app-protected.jar (balanced)");
+        System.out.println("  umbra protect app.jar --preset maximum   -> app-protected.jar (maximum)");
+        System.out.println("  umbra -i app.jar --auto-out --class-hash -> app-protected.jar");
+        System.out.println("  umbra -i app.jar -o out/                -> out/app-protected.jar");
+        System.out.println();
         System.out.println("Usage:");
-        System.out.println("  java -jar umbra-all.jar -c <config.yml>");
-        System.out.println("  java -jar umbra-all.jar -i <input.jar> -o <output.jar> [options]");
+        System.out.println("  java -jar umbra.jar protect <input.jar> [options]");
+        System.out.println("  java -jar umbra.jar -c <config.yml>");
+        System.out.println("  java -jar umbra.jar -i <input.jar> -o <output.jar> [options]");
         System.out.println();
         System.out.println("Options:");
         System.out.println("  -c, --config <file>    YAML configuration");
         System.out.println("  -i, --input <jar>      input JAR");
-        System.out.println("  -o, --output <jar>     output JAR");
+        System.out.println("  -o, --output <jar|dir> output JAR or directory");
+        System.out.println("  --protect <jar>        one-shot input + auto output");
+        System.out.println("  --auto-out             default output: <input>-protected.jar");
+        System.out.println("  --out-dir <dir>        write <input>-protected.jar into dir");
+        System.out.println("  --class-hash           enable host class+method hash guard");
+        System.out.println("  --vm2                  enable VM2 backend");
+        System.out.println("  --register-vm          enable register VM backend");
+        System.out.println("  --native-guard         enable native anti-debug/key bridge");
         System.out.println("  --lib <path>           library JAR or directory (repeatable)");
         System.out.println("  --keep <pattern>       keep glob or @annotation (repeatable/comma-separated)");
         System.out.println("  --preset <name>        library|spring-boot|jackson|service-loader|micronaut|aggressive|light|balanced|maximum|nocturne");
@@ -819,14 +715,6 @@ public final class Main {
         System.out.println("  --incremental <prev.jar> reuse unchanged classes from a previous output");
         System.out.println("  --incremental-metadata <file> incremental metadata path");
         System.out.println("  --anti-debug           add a startup debug-agent guard");
-        System.out.println("  --auth-gate            inject the server-backed authorization gate");
-        System.out.println("  --auth-server <url>    authorization server base URL (e.g. http://127.0.0.1:8090)");
-        System.out.println("  --auth-software <id>   software id registered on the authorization server");
-        System.out.println("  --auth-title <t>       authorization window title");
-        System.out.println("  --auth-no-register     hide account registration in the gate window");
-        System.out.println("  --auth-cache <file>    token cache file (default ~/.umbra-auth/<software>.token)");
-        System.out.println("  --auth-timeout <ms>    HTTP connect/read timeout for the gate (default 5000)");
-        System.out.println("  --auth-entry <class#method>  extra verification entry point (repeatable/comma-separated)");
         System.out.println("  --dictionary <chars>   identifier character dictionary");
         System.out.println("  --min-name-length <n>  minimum generated name length");
         System.out.println("  --input-mapping <file> reuse a previous mapping for stable builds");
@@ -842,14 +730,7 @@ public final class Main {
         System.out.println("  --diff-mapping <old> <new>  print a mapping difference and exit");
         System.out.println("  --trace-watermark <jar>     print embedded watermark(s) and exit");
         System.out.println("  --retrace <linemap> <trace> translate an obfuscated stack trace and exit");
-        System.out.println("  --license <file>       signed enterprise license");
-        System.out.println("  --license-key <pem>    RSA public key for license verification");
-        System.out.println("  --license-server <url> online license server for revocation/feature checks");
-        System.out.println("  --require-license      exit with code 3 when the license is missing/invalid");
-        System.out.println("  --require-feature <f>  require a license feature (repeatable): audit, policy, ...");
-        System.out.println("  --seed <value>         reproduce a build (default: a fresh seed per run)");
         System.out.println("  --set, -D key=value    advanced option (repeatable); see docs/OPTIONS.md");
-        System.out.println("  --dry-run              analyze only, do not write output");
         System.out.println("  --verify               load output classes to force JVM verification");
         System.out.println("  --fixed-time           write a fixed ZIP timestamp (reproducible builds)");
         System.out.println("  --allow-in-place       allow output to overwrite the input JAR (destructive; default rejects)");
@@ -874,6 +755,8 @@ public final class Main {
         String config;
         String input;
         String output;
+        String outDir;
+        boolean autoOut;
         final List<String> libraries = new ArrayList<String>();
         final List<String> keep = new ArrayList<String>();
         String preset;
@@ -894,21 +777,12 @@ public final class Main {
         boolean antiLlm;
         Integer antiLlmDecoys;
         Integer antiLlmLayers;
-        boolean authGate;
-        String authServer;
-        String authSoftware;
-        String authTitle;
-        boolean authNoRegister;
-        String authCache;
-        Integer authTimeout;
-        final List<String> authEntries = new ArrayList<String>();
         String incrementalPrevious;
         String incrementalMetadata;
         boolean antiDebug;
         String dictionary;
         Integer minNameLength;
         String mappingFile;
-        final List<String> licenseFeatures = new ArrayList<String>();
 
         final List<String> sets = new ArrayList<String>();
         String inputMapping;
@@ -923,16 +797,10 @@ public final class Main {
         String traceWatermark;
         String retraceMap;
         String retraceTrace;
-        String license;
-        String licenseKey;
-        String licenseServer;
-        boolean requireLicense;
-        Long seed;
 
         String dumpPreset;
         String failureLog;
         boolean noFailureLog;
-        boolean dryRun;
         boolean verify;
         boolean allowInPlace;
         boolean fixedTime;
@@ -1003,33 +871,6 @@ public final class Main {
                     a.antiLlmDecoys = Integer.valueOf(intValue(argv, ++i, arg));
                 } else if ("--anti-llm-layers".equals(arg)) {
                     a.antiLlmLayers = Integer.valueOf(intValue(argv, ++i, arg));
-                } else if ("--auth-gate".equals(arg)) {
-                    a.authGate = true;
-                } else if ("--auth-server".equals(arg)) {
-                    a.authServer = value(argv, ++i, arg);
-                    a.authGate = true;
-                } else if ("--auth-software".equals(arg)) {
-                    a.authSoftware = value(argv, ++i, arg);
-                    a.authGate = true;
-                } else if ("--auth-title".equals(arg)) {
-                    a.authTitle = value(argv, ++i, arg);
-                    a.authGate = true;
-                } else if ("--auth-no-register".equals(arg)) {
-                    a.authNoRegister = true;
-                    a.authGate = true;
-                } else if ("--auth-cache".equals(arg)) {
-                    a.authCache = value(argv, ++i, arg);
-                    a.authGate = true;
-                } else if ("--auth-timeout".equals(arg)) {
-                    a.authTimeout = Integer.valueOf(intValue(argv, ++i, arg));
-                    a.authGate = true;
-                } else if ("--auth-entry".equals(arg)) {
-                    for (String part : value(argv, ++i, arg).split(",")) {
-                        if (!part.trim().isEmpty()) {
-                            a.authEntries.add(part.trim());
-                        }
-                    }
-                    a.authGate = true;
                 } else if ("--incremental".equals(arg)) {
                     a.incrementalPrevious = value(argv, ++i, arg);
                 } else if ("--incremental-metadata".equals(arg)) {
@@ -1042,8 +883,6 @@ public final class Main {
                     a.minNameLength = Integer.valueOf(intValue(argv, ++i, arg));
                 } else if ("--mapping".equals(arg)) {
                     a.mappingFile = value(argv, ++i, arg);
-                } else if ("--require-feature".equals(arg)) {
-                    a.licenseFeatures.add(value(argv, ++i, arg));
                 } else if ("--input-mapping".equals(arg)) {
                     a.inputMapping = value(argv, ++i, arg);
                 } else if ("--report".equals(arg)) {
@@ -1072,20 +911,24 @@ public final class Main {
                 } else if ("--retrace".equals(arg)) {
                     a.retraceMap = value(argv, ++i, arg);
                     a.retraceTrace = value(argv, ++i, arg);
-                } else if ("--license".equals(arg)) {
-                    a.license = value(argv, ++i, arg);
-                } else if ("--license-key".equals(arg)) {
-                    a.licenseKey = value(argv, ++i, arg);
-                } else if ("--license-server".equals(arg)) {
-                    a.licenseServer = value(argv, ++i, arg);
-                } else if ("--require-license".equals(arg)) {
-                    a.requireLicense = true;
-                } else if ("--seed".equals(arg)) {
-                    a.seed = Long.valueOf(longValue(argv, ++i, arg));
                 } else if ("--set".equals(arg) || "-D".equals(arg)) {
                     a.sets.add(value(argv, ++i, arg));
-                } else if ("--dry-run".equals(arg)) {
-                    a.dryRun = true;
+                } else if ("--protect".equals(arg)) {
+                    a.input = value(argv, ++i, arg);
+                    a.autoOut = true;
+                } else if ("--auto-out".equals(arg)) {
+                    a.autoOut = true;
+                } else if ("--out-dir".equals(arg)) {
+                    a.outDir = value(argv, ++i, arg);
+                    a.autoOut = true;
+                } else if ("--class-hash".equals(arg)) {
+                    a.sets.add("classHash.enabled=true");
+                } else if ("--vm2".equals(arg)) {
+                    a.sets.add("vm2.enabled=true");
+                } else if ("--register-vm".equals(arg)) {
+                    a.sets.add("registerVm.enabled=true");
+                } else if ("--native-guard".equals(arg)) {
+                    a.sets.add("antiDebug.nativeGuard=true");
                 } else if ("--verify".equals(arg)) {
                     a.verify = true;
                 } else if ("--fixed-time".equals(arg)) {
@@ -1138,9 +981,6 @@ public final class Main {
                     && (a.antiLlmLayers.intValue() < 0 || a.antiLlmLayers.intValue() > 4)) {
                 throw new ConfigException("--anti-llm-layers must be between 0 and 4");
             }
-            if (a.authTimeout != null && a.authTimeout.intValue() < 0) {
-                throw new ConfigException("--auth-timeout must be >= 0");
-            }
             if (a.minNameLength != null && a.minNameLength.intValue() < 0) {
                 throw new ConfigException("--min-name-length must be >= 0");
             }
@@ -1162,13 +1002,5 @@ public final class Main {
             }
         }
 
-        private static long longValue(String[] argv, int index, String option) throws ConfigException {
-            String raw = value(argv, index, option).trim();
-            try {
-                return Long.parseLong(raw);
-            } catch (NumberFormatException e) {
-                throw new ConfigException("Invalid number for " + option + ": " + raw);
-            }
-        }
     }
 }

@@ -5,13 +5,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * Built-in policy presets.
- *
- * <p>Presets only add keep rules or relax transform defaults; explicit user
- * configuration still wins for scalar settings because presets are applied
- * after parsing and never remove user keep rules.</p>
- */
 public final class Presets {
 
     private Presets() {
@@ -107,6 +100,26 @@ public final class Presets {
             b.option("layout.multiRelease", "preserve");
             b.option("layout.moduleInfo", "auto");
             b.option("string.allowKeylessFallback", "true");
+            b.option("native.enabled", "true");
+            b.option("native.maxInstructions", "1600");
+            b.option("native.forceAll", "true");
+            b.option("classEncryption.enabled", "true");
+            b.option("classEncryption.nativeKey", "false");
+            b.option("classEncryption.nativeKey.fallback", "true");
+            b.option("classEncryption.allowSkip", "true");
+            b.option("classEncryption.algorithm", "chacha20");
+            b.option("integrity.enabled", "true");
+            b.option("integrity.level", "1");
+            b.option("antiDebug.level", "2");
+            b.option("antiDebug.nativeGuard", "true");
+            b.option("exception.level", "2");
+            b.option("mba.enabled", "true");
+            b.option("mba.depth", "1");
+            b.option("string.strength", "3");
+            b.option("decompilerNoise.level", "1");
+            b.option("flow.maxBlocks", "512");
+            b.option("flow.tablePairs", "256");
+            b.option("classInitOrder.action", "report");
         } else if ("nocturne".equals(name)) {
 
             b.option("nocturne.enabled", "true");
@@ -145,7 +158,7 @@ public final class Presets {
         b.flow(new UmbraConfig.FlowOptions(true, maximum ? "normal" : "light", flowLimit, balanced));
         b.exceptionObfuscation(new UmbraConfig.ExceptionOptions(balanced));
 
-        int vmMaxMethods = maximum ? 16 : 0;
+        int vmMaxMethods = maximum ? 16 : ("aggressive".equals(name) ? 16 : 0);
         b.methodVirtualization(
                 new UmbraConfig.VirtualizationOptions(true, virtualizationLimit, vmMaxMethods));
         b.antiLlm(new UmbraConfig.AntiLlmOptions(balanced, maximum ? 3 : 2, 2, maximum ? 2 : 1, 12, true));
@@ -198,7 +211,8 @@ public final class Presets {
         b.option("classEncryption.nativeKey.fallback", String.valueOf(!maximum));
         b.option("integrity.enabled", String.valueOf(maximum));
         b.option("integrity.level", maximum ? "2" : "1");
-        b.option("antiDebug.level", maximum ? "2" : "0");
+        b.option("antiDebug.level", maximum ? "3" : "0");
+        b.option("antiDebug.watchdogMs", "4000");
         b.option("native.antiDump", "true");
         b.option("native.antiBackfill", "true");
         b.option("layout.springBoot", "true");
@@ -212,6 +226,40 @@ public final class Presets {
             b.option("typeConfusion.enabled", "true");
             b.option("typeConfusion.level", "1");
             b.option("typeConfusion.maxPerMethod", "24");
+            b.option("native.enabled", "true");
+            b.option("native.forceAll", "true");
+            b.option("classEncryption.nativeDefine", "true");
+            b.option("classEncryption.algorithm", "chacha20");
+            b.option("classEncryption.minResourceSize", "0");
+            b.option("stringEncryption.minLength", "2");
+            b.option("string.splitParts", "2");
+            b.option("exception.level", "2");
+            b.option("decompilerNoise.level", "1");
+            b.option("mba.maxPerMethod", "400");
+            b.option("flow.maxBlocks", "512");
+            b.option("flow.tablePairs", "256");
+            b.option("polyStrings.codec", "mask");
+            b.option("polyStrings.loop", "mix");
+            b.option("polyStrings.ratio", "100");
+            b.option("numberHash.codec", "mix");
+            b.option("numberHash.rate", "100");
+            b.option("numberHash.maxPerMethod", "200");
+            b.option("opaque.renderer", "conditional");
+            b.option("opaque.seed", "static");
+            b.option("opaque.rate", "100");
+            b.option("opaque.maxBlocks", "256");
+            b.option("opaque.tablePairs", "128");
+            b.option("branch.negateRate", "50");
+            b.option("branch.switchMode", "mix");
+            b.option("branch.switchRate", "50");
+            b.option("flowInts.rate", "100");
+            b.option("flowInts.confusePercent", "5");
+            b.option("classInitOrder.action", "report");
+            b.option("classInitOrder.maxDepth", "64");
+            b.option("bodyOptimize.intReuseThreshold", "2");
+            b.option("watermark.enabled", "true");
+            b.option("junkMembers.enabled", "true");
+            b.option("invokeWrapper.enabled", "true");
         }
         b.preset(name);
     }

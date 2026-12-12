@@ -7,41 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Parsed Mixin refmap: the Forge 1.12-1.16 (and legacy Fabric) mapping that
- * translates the member references written in mixin annotations into the names
- * that actually exist in the shipped bytecode.
- *
- * <p>Refmap JSON shape, as written by the Mixin annotation processor (a real
- * fragment):</p>
- *
- * <pre>
- * {
- *   "mappings": {
- *     "com.example.mod.target.BlockTicker": {
- *       "tick": "func_1234_a",
- *       "counter": "field_5678_b",
- *       "runGameLoop(I)V": "func_71407_l"
- *     }
- *   },
- *   "data": {
- *     "searge": {
- *       "com.example.mod.target.BlockTicker": "com.example.mod.target.BlockTicker"
- *     }
- *   }
- * }
- * </pre>
- *
- * <p>{@code mappings} is keyed by the class name exactly as spelled in the
- * annotation (both dotted and slashed owners occur in the wild) and each entry
- * maps a <em>reference</em> - a member name, optionally followed by a descriptor
- * ({@code name(desc)}) or separated by one space ({@code name desc}) - to the
- * <em>production</em> member name. {@code data} holds per-namespace class
- * aliases.</p>
- *
- * <p>The class is immutable and de-duplicated so that repeated analysis of the
- * same class pool produces identical output.</p>
- */
 public final class Refmap {
 
     public static final Refmap EMPTY = new Refmap(
@@ -54,13 +19,6 @@ public final class Refmap {
     private final List<String> files;
     private final int memberCount;
 
-    /**
-     * @param members      owner internal name (dots are normalized) -&gt; reference
-     *                     key -&gt; production member name
-     * @param classAliases {@code data} section aliases, owner internal name -&gt;
-     *                     alias internal name
-     * @param files        refmap resource paths that contributed to this instance
-     */
     public Refmap(Map<String, Map<String, String>> members,
                   Map<String, String> classAliases,
                   List<String> files) {
@@ -120,31 +78,23 @@ public final class Refmap {
         return members.isEmpty() && classAliases.isEmpty() && files.isEmpty();
     }
 
-    /** Number of {@code owner#member} entries across every parsed refmap. */
     public int memberCount() {
         return memberCount;
     }
 
-    /** Number of target classes that carry member mappings. */
     public int ownerCount() {
         return members.size();
     }
 
-    /** Refmap resource paths that were parsed, sorted. */
     public List<String> files() {
         return files;
     }
 
-    /** True when this refmap has member entries for the class. */
     public boolean hasOwner(String owner) {
         String ownerName = normalizeClassName(owner);
         return ownerName != null && members.containsKey(ownerName);
     }
 
-    /**
-     * Class names to try for one annotated owner: the owner itself plus the
-     * {@code data} section alias, when the two differ.
-     */
     public List<String> ownersFor(String owner) {
         String ownerName = normalizeClassName(owner);
         if (ownerName == null) {
@@ -159,17 +109,6 @@ public final class Refmap {
         return out;
     }
 
-    /**
-     * Production names recorded for one member reference.
-     *
-     * <p>Accepts every key shape the annotation processor emits: {@code name},
-     * {@code name(desc)} and {@code name desc}. When the caller passes a
-     * descriptor, keys that spell a different descriptor are skipped; when it
-     * does not, every overload recorded for that name is returned so that all of
-     * them survive renaming.</p>
-     *
-     * @return production names, de-duplicated; empty when the refmap has no entry
-     */
     public List<String> productionNames(String owner, String name, String desc) {
         if (owner == null || name == null || name.isEmpty() || members.isEmpty()) {
             return Collections.emptyList();
@@ -197,13 +136,11 @@ public final class Refmap {
         return new ArrayList<String>(out);
     }
 
-    /** One-line summary for the analyzer notes. */
     public String describe() {
         return memberCount + " member mapping(s) for " + members.size()
                 + " class(es) in " + files.size() + " refmap file(s)";
     }
 
-    /** {@code data} section alias for the class, or {@code null}. */
     public String classAlias(String owner) {
         String ownerName = normalizeClassName(owner);
         return ownerName == null ? null : classAliases.get(ownerName);

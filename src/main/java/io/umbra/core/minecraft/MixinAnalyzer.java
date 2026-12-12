@@ -19,54 +19,6 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 
-/**
- * Scans {@code org.spongepowered/asm/mixin} annotations across the class pool.
- *
- * <p>Implemented by the mixin-analysis owner; the detector consumes the result
- * to keep mixin classes, target classes and referenced target members, and to
- * exempt both sides from method-body rewrites. The analyzer is read-only and
- * must never throw on malformed annotation values.</p>
- *
- * <p>Rules emitted:</p>
- * <ul>
- *   <li>the mixin class itself and every {@code @Mixin} target class: exact keep
- *       glob plus a body-skip glob (Mixin patches them by name and bytecode
- *       shape);</li>
- *   <li>{@code @Shadow} fields/methods on each target, also for the de-prefixed
- *       name when the member is written as {@code shadow$name}; methods use
- *       {@code owner#name(desc)}, fields use {@code owner#name} because a field
- *       descriptor cannot be expressed in a keep rule and field names are
- *       unique within a class;</li>
- *   <li>{@code @Accessor("field")} / {@code @Invoker("method")}:
- *       {@code owner#name} (descriptor-less, so any descriptor matches);</li>
- *   <li>injection annotations ({@code @Inject}, {@code @Redirect},
- *       {@code @Modify*}, MixinExtras {@code @Wrap*},
- *       {@code @ModifyExpressionValue}, ...): {@code owner#name(desc)} for an
- *       explicit owner, otherwise one rule per mixin target. Explicit owners are
- *       also kept as classes because the annotation string names them
- *       literally;</li>
- *   <li>{@code @Overwrite}: the annotated mixin method's own name/descriptor on
- *       each target.</li>
- * </ul>
- *
- * <p><strong>Refmaps (Forge 1.12-1.16 and legacy Fabric).</strong> In those
- * versions the annotation strings name a member in the pre-obfuscation
- * (MCP/SRG-source) namespace while the shipped bytecode carries the production
- * name; the refmap resource translates one into the other. Keeping only the
- * literal annotation name would therefore miss the member that actually has to
- * survive renaming. Every parsed refmap ({@link RefmapReader}) is consulted and
- * the production name is kept in addition to the literal one - never instead of
- * it - so archives without a refmap are unaffected. {@code remap = false} on
- * {@code @Mixin} or on the individual annotation suppresses the translation,
- * exactly like Mixin itself does it. Rules derived from a refmap are
- * descriptor-less on purpose: the annotation descriptor is written in the
- * pre-obfuscation namespace and may name types Umbra renames.</p>
- *
- * <p>Still not covered: {@code refmap} entries for members of classes that are
- * not in the archive (vanilla classes are never renamed by Umbra, so keeping
- * them changes nothing), and the descriptor types inside annotation strings
- * (L8 in the compatibility notes).</p>
- */
 public final class MixinAnalyzer {
 
     private static final String SHADOW_PREFIX = "shadow$";
@@ -78,19 +30,12 @@ public final class MixinAnalyzer {
         return analyze(pool, true);
     }
 
-    /**
-     * @param useRefmap consult Mixin refmaps ({@code minecraft.refmap}, default
-     *                  true); when false only the literal annotation names are
-     *                  kept, which is the pre-refmap behaviour
-     */
     public static MixinAnalysis analyze(ClassPool pool, boolean useRefmap) {
         if (pool == null) {
             return MixinAnalysis.EMPTY;
         }
         MixinCollector collector = new MixinCollector();
-        // The refmaps are only read once the pool is known to contain mixins: a
-        // normal jar (or a mod jar without mixin classes) must not pay for a
-        // resource scan it cannot use.
+
         Refmap refmap = Refmap.EMPTY;
         boolean refmapLoaded = !useRefmap;
         if (!useRefmap) {
@@ -149,9 +94,7 @@ public final class MixinAnalyzer {
         if (targets.isEmpty()) {
             collector.note("@Mixin without resolvable targets: " + node.name);
         }
-        // The refmap data section may spell the target class in a different
-        // namespace than the annotation does. The alias is the class that really
-        // carries the member at runtime, so it becomes a target as well.
+
         if (!refmap.isEmpty()) {
             for (String target : targets) {
                 String classAlias = refmap.classAlias(target);
@@ -253,9 +196,7 @@ public final class MixinAnalyzer {
                 }
                 handleInjection(node, method, injection, injectionDesc, targets, mixinRemap,
                         refmap, collector);
-                // Fourth exclusion layer: the injected body itself references
-                // target members and types by name; renaming them silently
-                // breaks the injection at load time.
+
                 keepBodyReferences(method, collector);
                 break;
             }
@@ -292,12 +233,6 @@ public final class MixinAnalyzer {
                 || owner.startsWith("[");
     }
 
-    /**
-     * Parses {@code @At(target = "Lowner;name()desc")} entries. Mixin resolves
-     * those members by their original name after the mixin is applied, so both
-     * the owner and the member name have to survive renaming. When the owner
-     * carries a refmap entry, the production member name is kept as well.
-     */
     private static void keepAtTargets(AnnotationNode annotation, boolean remap,
                                       Refmap refmap, MixinCollector collector) {
         Object raw = MixinAnnotations.value(annotation, "at");
@@ -424,16 +359,6 @@ public final class MixinAnalyzer {
         }
     }
 
-    /**
-     * Keeps one referenced member and, when a refmap applies, also the production
-     * name that the refmap translates the reference to.
-     *
-     * <p>The literal annotation name is always kept, so an archive without a
-     * refmap - or a reference the refmap does not know - behaves exactly as
-     * before. The refmap-derived rule is descriptor-less (see the class
-     * documentation) and the {@code data} section alias owner is kept as a class
-     * when it contributes a mapping.</p>
-     */
     private static void keepMember(String owner, String name, String desc, boolean remap,
                                    Refmap refmap, MixinCollector collector) {
         collector.keepMember(owner, name, desc);

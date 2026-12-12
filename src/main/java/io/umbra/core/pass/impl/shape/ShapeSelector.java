@@ -10,32 +10,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Shared storage-shape selector for the constant-encryption passes.
- *
- * <p>The five storage kinds are the ones a commercial obfuscator uses for every
- * encrypted constant, whether it is a string, an int, a long or a reference:</p>
- *
- * <ul>
- *   <li>{@link Shape#LOCAL_ARRAY_AND_INDEX} - the payload array is materialised
- *       in a fresh local at method entry and the site carries only an index;</li>
- *   <li>{@link Shape#FIELD_ARRAY_AND_INDEX} - the payload array is a synthetic
- *       static field and the site carries only an index;</li>
- *   <li>{@link Shape#LOOKUP_METHOD_AND_INDEX} - a synthetic static lookup method
- *       maps an index to the value, the key lives in another synthetic field;</li>
- *   <li>{@link Shape#LOOKUP_METHOD_AND_INDEX_DES} - the same lookup method, but
- *       the per-chunk key travels as a call argument instead of a field;</li>
- *   <li>{@link Shape#INDY_ENTRY_AND_INDEX} - the site is an {@code invokedynamic}
- *       whose bootstrap argument is the index.</li>
- * </ul>
- *
- * <p>Selection is opt-in through {@code shape.pool}: an empty value keeps every
- * pass on its historical per-class shape, so existing artifacts are unchanged.
- * When the option is set, each site draws from the intersection of the requested
- * pool and the shapes the pass can actually emit for that class; a site whose
- * draw has no supported kind falls back to the pass default and is counted in
- * {@code shape.fallback} instead of producing a half-built shape.</p>
- */
 public final class ShapeSelector {
 
     public static final String OPTION = "shape.pool";

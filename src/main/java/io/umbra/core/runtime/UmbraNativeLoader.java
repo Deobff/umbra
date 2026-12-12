@@ -13,37 +13,6 @@ import java.security.MessageDigest;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Runtime helper injected by {@code NativeCodePass}.
- *
- * <p>It extracts the native library embedded in the protected JAR to a unique
- * temporary file and loads it with {@link System#load(String)}. Owning classes
- * call {@link #ensureLoaded()} from a synthesized {@code <clinit>} hook before
- * any of their native methods can run, so a single call site guarantees the
- * library is registered.</p>
- *
- * <h3>Anti-dump</h3>
- *
- * <p>When {@code native.antiDump} is enabled (default), the extracted bytes are
- * hashed with SHA-256 and compared with the fingerprint embedded at protection
- * time <em>before</em> {@link System#load} runs: a dumped and rebuilt library, a
- * patched resource or a foreign DLL is refused. When
- * {@code native.antiBackfill} is enabled (default), the library must also answer
- * a per-call keyed challenge ({@link #verifyChallenge(int)}); the response mixes
- * the per-program key with a fresh nonce, so a library built for another program
- * (or rebuilt without the key) is refused. The native side additionally
- * self-checks its backfill table in {@code JNI_OnLoad}. All checks refuse by
- * throwing an {@link IOException} from the load path; {@link #ensureLoaded()}
- * then reports the failure and every native method of the protected program
- * stays unbound, so a tampered program does not run.</p>
- *
- * <p>The class is a runtime template: it must stay a single top-level class with
- * no nested or anonymous classes, must only use JDK APIs and is copied into the
- * output under a random name. {@code @@RESOURCE@@} is replaced with the JAR
- * entry name of the bundled library, {@code @@ANTIDUMP@@}/{@code @@ANTIBACKFILL@@}
- * with booleans, {@code @@FP0@@..@@FP2@@} with SHA-256 hex chunks and
- * {@code @@AKEY@@} with the per-program key.</p>
- */
 public final class UmbraNativeLoader {
 
     private static final String RESOURCE = "@@RESOURCE@@";
@@ -54,7 +23,7 @@ public final class UmbraNativeLoader {
     private static final String FINGERPRINT_2 = "@@FP2@@";
     private static final String KEY_HEX = "@@AKEY@@";
     private static final String LAYOUT_ENTRY = "@@LAYOUT@@";
-    /** "1" when the resource is an LZMA2 payload, "0" when it is the library. */
+
     private static final String PAYLOAD_FLAG = "@@PAYLOAD@@";
 
     private static final boolean ANTI_DUMP = Boolean.parseBoolean(ANTI_DUMP_FLAG);
@@ -88,6 +57,16 @@ public final class UmbraNativeLoader {
     public static native int keyRoot2(int slot, int sub, byte[] nonce, byte[] out);
 
     public static native int installCodeLibrary(String path, Class<?> loaderClass);
+
+    public static native Class<?> defineClass0(ClassLoader loader, String name, byte[] envelope,
+            byte[] key, byte[] digest);
+
+    private static native Class<?> defineClass1(ClassLoader loader, String name, byte[] bytes,
+            byte[] digestKey, byte[] digest);
+
+
+    public static native int installCodeLibraryBytes(byte[] image, Class<?> loaderClass);
+
 
     public static native int bindNames(int version, String[] names);
 
@@ -152,8 +131,7 @@ public final class UmbraNativeLoader {
                 return false;
             }
 
-            Class<?> self = new Object() {
-            }.getClass().getEnclosingClass();
+            Class<?> self = UmbraNativeLoader.class;
             if (self == null) {
                 say("[umbra-diag] no caller class; call bindOwnNames(Class)");
                 return false;
@@ -382,19 +360,6 @@ public final class UmbraNativeLoader {
         return failure;
     }
 
-    /**
-     * Fail-closed entry point for the generated {@code <clinit>} hook.
-     *
-     * <p>The anti-dump fingerprint is compared with the extracted bytes
-     * <em>before</em> {@link System#load} and the anti-backfill challenge runs right
-     * after it, so both checks already sit on the load path and both have the
-     * library bytes in hand. What used to be missing was the caller: the hook
-     * dropped the {@link #ensureLoaded()} boolean and called the first native method
-     * ({@code register}) anyway, which the JVM answered with a bare
-     * {@code UnsatisfiedLinkError: register} - indistinguishable from a wiring bug
-     * and silent unless {@code -Dumbra.debug=true} was set. The hook now calls this
-     * method, which aborts class initialization with the real refusal reason.</p>
-     */
     public static void assertLoaded() {
         if (ensureLoaded()) {
             return;
@@ -404,24 +369,13 @@ public final class UmbraNativeLoader {
     }
 
     private static String refusalMessage(String reason) {
-        // A protected build only ever loads a payload it has verified, so any load
-        // failure under anti-dump/anti-backfill is a refusal, not a missing file.
+
         String head = (ANTI_DUMP || ANTI_BACKFILL)
                 ? "Umbra native library refused"
                 : "Umbra native library could not be loaded";
         return head + " (" + RESOURCE + "): " + reason;
     }
 
-    /**
-     * Refuses to load the payload when the JVM runs with a Java agent.
-     *
-     * <p>the reference implementation's loader skips its whole extraction routine when an agent is
-     * attached, so instrumentation faces a library that was never loaded instead
-     * of one that was loaded and then verified. The argument form matters:
-     * HotSpot takes {@code -javaagent:<jar>} and {@code -agentlib:<name>}, so a
-     * bare equals() test would miss every real invocation. Both the bare token
-     * and the colon form therefore count as an agent.</p>
-     */
     static boolean agentAttached() {
         try {
             return agentAttached(java.lang.management.ManagementFactory
@@ -449,26 +403,20 @@ public final class UmbraNativeLoader {
         return false;
     }
 
-    /**
-     * Decodes the stored-chunk LZMA2 stream produced by the build.
-     *
-     * <p>The loader stays a single self-contained class, so only the stored chunk
-     * kind is understood here: the build never emits range-coded LZMA chunks. A
-     * resource that is not a stream at all (an older build) is returned as-is,
-     * which keeps loaders injected by other passes working.</p>
-     */
-    /**
-     * Decodes the stored-chunk LZMA2 stream produced by the build.
-     *
-     * <p>The decision is a build-time flag, never a guess: the pass substitutes
-     * {@code @@PAYLOAD@@} with "1" when it wrote a container and "0" when the
-     * resource is the library itself (the shape other passes still produce). A
-     * build that says "1" is decoded or refused - it is never written out raw,
-     * because that is exactly the failure mode where an undecoded stream reaches
-     * {@code System.load} and surfaces as "Can't find dependent libraries".</p>
-     */
-    private static byte[] decodePayload(byte[] raw) throws IOException {
-        if (!payloadEnabled()) {
+    public static byte[] decodePayload(byte[] raw) throws IOException {
+        return decodePayload(raw, payloadEnabled());
+    }
+
+    public static byte[] decodeCodeLibrary(byte[] raw) {
+        try {
+            return decodePayload(raw, true);
+        } catch (Throwable ignored) {
+            return raw;
+        }
+    }
+
+    public static byte[] decodePayload(byte[] raw, boolean enabled) throws IOException {
+        if (!enabled) {
             say("[umbra-native] payload=raw bytes=" + raw.length);
             return raw;
         }
@@ -508,23 +456,18 @@ public final class UmbraNativeLoader {
         return out.toByteArray();
     }
 
-    /** Build-time switch; an unsubstituted placeholder means "raw library". */
     private static boolean payloadEnabled() {
         return "1".equals(PAYLOAD_FLAG);
     }
 
-    /** Entry name of the layout table, or null when this build has none. */
     private static String layoutEntry() {
-        // A char test on purpose: a "@@" string literal inside this method would be
-        // flagged by the build-time placeholder assertion in NativeCodePass, which
-        // scans the injected loader for leftover '@@' constants.
+
         if (LAYOUT_ENTRY == null || LAYOUT_ENTRY.isEmpty() || LAYOUT_ENTRY.indexOf('@') >= 0) {
             return null;
         }
         return LAYOUT_ENTRY;
     }
 
-    /** Cuts the platform slice out of the decompressed payload. */
     private static byte[] sliceFor(byte[] payload) throws IOException {
         String entry = layoutEntry();
         if (entry == null) {
@@ -533,8 +476,7 @@ public final class UmbraNativeLoader {
         }
         byte[] table = readNamed(entry);
         if (table == null || table.length == 0) {
-            // Single-target build or a stripped archive: the payload *is* this
-            // platform's library, already fully decoded above.
+
             say("[umbra-native] layout=missing bytes=" + payload.length);
             return payload;
         }
@@ -609,7 +551,7 @@ public final class UmbraNativeLoader {
                 }
             }
         } catch (RuntimeException ignored) {
-            // A hostile context loader must not break the fallback chain.
+
         }
         data = readStream(ClassLoader.getSystemResourceAsStream(entry));
         if (data != null && data.length > 0) {
@@ -775,10 +717,7 @@ public final class UmbraNativeLoader {
         if (!directory.mkdirs()) {
             throw new IOException("could not create the native library directory");
         }
-        // The suffix stays: Windows refuses to load a module whose path has no
-        // .dll extension ("Can't find dependent libraries", reproduced with
-        // System.load on an identical copy), so a suffix-less temp name would make
-        // every protected build unloadable on the platform this pass targets most.
+
         File file = new File(directory, randomName(16) + librarySuffix());
         OutputStream out = new FileOutputStream(file);
         try {

@@ -8,17 +8,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.TryCatchBlockNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/**
- * Donor {@code ExceptionSeedLoaderRenderer}, which in 2.0.11 is byte-identical to
- * the internal loader; the shape it is named after is implemented here: the
- * helper takes the seed through a try block whose {@code ArithmeticException}
- * handler can never be entered.
- *
- * <p>{@code a / (b | 1)} cannot divide by zero for any {@code b}, and the only
- * other int division trap ({@code Integer.MIN_VALUE / -1}) does not raise
- * either, so the handler is dead code the verifier still has to model -
- * including its frame and its exception-table entry.</p>
- */
 public final class ExceptionSeedLoader implements SeedLoader {
 
     @Override

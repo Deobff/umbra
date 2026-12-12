@@ -9,14 +9,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Reads Umbra and ProGuard-style mapping files into a {@link MappingSet}.
- *
- * <p>Umbra format uses JVM descriptors ({@code foo(I)V}); ProGuard format uses
- * Java signatures ({@code void foo(int)}). Both are accepted. ProGuard line
- * prefixes ({@code 12:34:}) are stripped. Class names may be dotted or use
- * {@code /}.</p>
- */
 public final class MappingReader {
 
     private MappingReader() {

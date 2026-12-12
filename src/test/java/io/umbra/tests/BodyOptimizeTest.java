@@ -44,16 +44,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Plain-main tests for {@link BodyOptimizePass}: dead code, repeated int
- * constants and write-only locals.
- *
- * <p>Each scenario builds one synthetic class with ASM, runs the pass on its own
- * {@link ClassPool} (so the statistics of one scenario are not polluted by
- * another), serialises the result with {@link UmbraClassWriter}, checks it with
- * {@link CheckClassAdapter}, defines it in a fresh class loader and compares every
- * returned value with a plain Java reference implementation.</p>
- */
 public final class BodyOptimizeTest {
 
     private static int checks;
@@ -91,10 +81,6 @@ public final class BodyOptimizeTest {
         watchdog.start();
     }
 
-    // ------------------------------------------------------------------
-    // 1. dead code
-    // ------------------------------------------------------------------
-
     private static void testDeadCode() throws Exception {
         ClassNode node = newClass("test/DeadTarget");
         MethodNode method = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
@@ -115,7 +101,7 @@ public final class BodyOptimizeTest {
         method.instructions.add(nonZero);
         method.instructions.add(new InsnNode(Opcodes.ICONST_1));
         method.instructions.add(new InsnNode(Opcodes.IRETURN));
-        // Everything below is unreachable: seven real instructions in one run.
+
         method.instructions.add(deadStart);
         method.instructions.add(new IntInsnNode(Opcodes.BIPUSH, 7));
         method.instructions.add(new InsnNode(Opcodes.POP));
@@ -142,10 +128,6 @@ public final class BodyOptimizeTest {
         eq(1, invoke(type, "deadCode", new Class<?>[] { int.class }, -3), "deadCode(-3)");
     }
 
-    /**
-     * A {@code <clinit>} is swept like any other body: the pass must not treat class
-     * initializers as untouchable.
-     */
     private static void testDeadClinit() throws Exception {
         ClassNode node = newClass("test/ClinitTarget");
         node.fields.add(new FieldNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "flag", "I", null, null));
@@ -168,10 +150,6 @@ public final class BodyOptimizeTest {
         Class<?> type = verifyAndLoad(node, "test.ClinitTarget", "dead-clinit");
         eq(1, ((Integer) type.getField("flag").get(null)).intValue(), "clinit still runs");
     }
-
-    // ------------------------------------------------------------------
-    // 2. int constant reuse
-    // ------------------------------------------------------------------
 
     private static void testIntReuse() throws Exception {
         ClassNode node = newClass("test/ConstTarget");
@@ -212,10 +190,6 @@ public final class BodyOptimizeTest {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 3. unused locals
-    // ------------------------------------------------------------------
-
     private static void testUnusedLocals() throws Exception {
         ClassNode node = newClass("test/LocalTarget");
         addConstructor(node);
@@ -233,7 +207,6 @@ public final class BodyOptimizeTest {
         unused.instructions.add(new InsnNode(Opcodes.IRETURN));
         node.methods.add(unused);
 
-        // The store keeps a value produced by a call, so the pair must survive.
         MethodNode kept = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
                 "kept", "(I)I", null, null);
         kept.maxStack = 2;
@@ -260,16 +233,11 @@ public final class BodyOptimizeTest {
         eq(9, invoke(type, "kept", new Class<?>[] { int.class }, 9), "kept(x)");
     }
 
-    // ------------------------------------------------------------------
-    // 4. try/catch + loops + switch
-    // ------------------------------------------------------------------
-
     private static void testMixedMethod() throws Exception {
         ClassNode node = newClass("test/MixedTarget");
         addConstructor(node);
         node.methods.add(mixedMethod());
 
-        // diagnostic: the hand-built method must verify before the pass touches it
         verifyAndLoad(copyOf(node), "test.MixedTarget", "mixed-baseline");
         Run run = run(node);
         eq(0L, stat(run.stats, "bodyOptimize.skip.rollback"), "mixed method verified");
@@ -409,10 +377,6 @@ public final class BodyOptimizeTest {
         return sum;
     }
 
-    // ------------------------------------------------------------------
-    // 5. determinism and JSR/RET
-    // ------------------------------------------------------------------
-
     private static void testDeterminism() throws Exception {
         ClassNode first = deterministicNode();
         ClassNode second = deterministicNode();
@@ -468,10 +432,6 @@ public final class BodyOptimizeTest {
         eq(0L, stat(run.stats, "bodyOptimize.methods"), "no method touched");
         eq(before, method.instructions.size(), "jsr method unchanged");
     }
-
-    // ------------------------------------------------------------------
-    // harness
-    // ------------------------------------------------------------------
 
     private static final class Run {
         private final PassContext context;

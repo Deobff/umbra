@@ -18,18 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Hoists int constants that repeat inside one method into a fresh local.
- *
- * <p>For every value that is pushed at least {@code threshold} times the pass
- * allocates one new local slot, stores the value once at method entry and
- * rewrites every push site to {@code ILOAD}. Array dimension pushes are left
- * alone, as are methods that contain JSR/RET or whose entry point is also a jump
- * or exception-table target (the prologue could be skipped on such a path).</p>
- */
 public final class IntConstantReuser implements Opcodes {
 
-    /** Statistics of one hoist. */
     public static final class Result {
 
         public static final Result NONE = new Result(0, 0);
@@ -42,12 +32,10 @@ public final class IntConstantReuser implements Opcodes {
             this.sites = sites;
         }
 
-        /** Number of constants that were hoisted into a new local. */
         public int reused() {
             return reused;
         }
 
-        /** Number of push sites that were rewritten to a local read. */
         public int sites() {
             return sites;
         }
@@ -105,9 +93,6 @@ public final class IntConstantReuser implements Opcodes {
             return Result.NONE;
         }
 
-        // Build one prologue and insert it before touching any site: a site may be
-        // the very instruction the prologue is anchored on, and replacing it first
-        // would detach the anchor and corrupt the instruction list.
         Map<Integer, Integer> slotOfValue = new LinkedHashMap<Integer, Integer>();
         InsnList prologue = new InsnList();
         for (Map.Entry<Integer, List<AbstractInsnNode>> entry : sites.entrySet()) {

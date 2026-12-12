@@ -10,11 +10,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/**
- * Donor {@code InternalSeedLoaderRenderer} used as a guard shape: the seed is
- * handed to the per-class {@code (II)I} helper instead of being compared inline,
- * so the check itself is a call with two opaque operands.
- */
 public final class InternalGuard implements PredicateRenderer {
 
     @Override

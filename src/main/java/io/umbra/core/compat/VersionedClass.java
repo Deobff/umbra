@@ -1,14 +1,5 @@
 package io.umbra.core.compat;
 
-/**
- * One versioned class copy found under {@code META-INF/versions/N/}.
- *
- * <p>Instances are recorded by {@link io.umbra.core.util.Jars} when a
- * multi-release archive is read in preserve mode. The class pool can only hold
- * one {@code ClassNode} per internal name, so the versioned copies stay as raw
- * archive entries and are remapped at write time with the same class/member
- * mapping as the base classes.</p>
- */
 public final class VersionedClass {
 
     private final String entryName;

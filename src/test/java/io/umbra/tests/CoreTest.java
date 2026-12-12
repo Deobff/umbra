@@ -31,11 +31,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Plain-main test harness. The build script compiles everything under
- * {@code src/test/java} and runs each {@code *Test} class; a non-zero exit code
- * marks the build failed, so no JUnit dependency is required.
- */
 public final class CoreTest {
 
     private static int checks;
@@ -212,7 +207,8 @@ public final class CoreTest {
             Path file = dir.resolve("umbra.yml");
             Files.write(file, yaml.getBytes(StandardCharsets.UTF_8));
             UmbraConfig loaded = ConfigLoader.load(file);
-            check(loaded.seed() == 20261023L, "seed round-trips");
+            check(!yaml.contains("\nseed:"), "ConfigWriter writes no seed");
+            check(loaded.seed() != 0, "a loaded config draws an internal seed");
             check(loaded.optionBool("vm2.trys", false), "bool option round-trips");
             check(!loaded.optionBool("native.enabled", true), "false option round-trips");
             check(loaded.option("native.enabled", "").equals("false"), "option string round-trips");

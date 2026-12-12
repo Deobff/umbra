@@ -41,23 +41,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-/**
- * JAR input/output helpers with full archive-layout compatibility.
- *
- * <p>The reader normalises an archive into the {@link ClassPool} while keeping
- * the physical layout in a {@link LayoutContext}: classes are keyed by internal
- * name and remember their entry prefix, while nested libraries, loader classes,
- * multi-release variants, module descriptors and opaque resources are preserved
- * for the writer. The writer reproduces the same layout: classes are written
- * back under their original prefix, multi-release variants are remapped with the
- * same naming mapping as the base classes, manifests/service descriptors are
- * rewritten, and everything the protector must not touch is copied
- * byte-identically.</p>
- *
- * <p>The flat-JAR path keeps the previous behaviour: one class per internal
- * name, classes at the root, resources untouched, deterministic ordering and
- * timestamps.</p>
- */
 public final class Jars {
 
     private static final long FIXED_TIME = 315532800000L;
@@ -187,11 +170,7 @@ public final class Jars {
                     try {
                         ClassNode node = parseClassFile(bytes);
                         if (!isLoadableEntry(name, node.name, layout)) {
-                            // The path does not name the class inside the file, so the JVM
-                            // can never load it from here: it is payload data (code
-                            // generator templates, embedded class files). Rewriting it would
-                            // edit data the tool that shipped it still reads, and ASM can
-                            // refuse a class this size outright - keep the bytes verbatim.
+
                             payloadClasses++;
                             pool.putOpaque(name, bytes, entry.getTime());
                             context.addPreservedEntry();
@@ -304,11 +283,6 @@ public final class Jars {
         }
     }
 
-    /**
-     * Whether the entry path is a path the JVM could load the class from, that is
-     * "&lt;class prefix&gt;/&lt;internal name&gt;.class". Anything else under a .class suffix is
-     * payload data that merely looks like a class file.
-     */
     private static boolean isLoadableEntry(String entryName, String internalName, JarLayout layout) {
         String expected = internalName + ".class";
         if (entryName.equals(expected)) {
@@ -318,13 +292,6 @@ public final class Jars {
         return prefix != null && prefix.length() > 0 && entryName.equals(prefix + expected);
     }
 
-    /**
-     * Class-file header major version this build of ASM understands. A newer
-     * class file is parsed with its major version temporarily masked down to
-     * this value; ClassNode.version is restored to the original value
-     * afterwards so the emitted class keeps the input version instead of being
-     * silently downgraded or skipped as an opaque resource.
-     */
     private static final int SUPPORTED_MAJOR = 69;
 
     private static ClassNode parseClassFile(byte[] bytes) {

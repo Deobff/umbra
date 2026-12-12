@@ -5,14 +5,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
-/**
- * Payload encode/slice helpers used by the build side and by the tests.
- *
- * <p>The runtime loader carries its own tiny store-chunk decoder (it must stay a
- * single self-contained class), so this class exists to (a) produce the payload
- * and (b) decode it with the full ported decoder so both paths can be compared
- * byte for byte.</p>
- */
 public final class PayloadCodec {
 
     private PayloadCodec() {
@@ -28,7 +20,6 @@ public final class PayloadCodec {
         return out.toByteArray();
     }
 
-    /** Decodes the whole stream with the full LZMA2 decoder. */
     public static byte[] decodeAll(byte[] payload) throws IOException {
         return decodeAll(payload, Lzma2Stream.DEFAULT_DICT_SIZE);
     }
@@ -42,12 +33,6 @@ public final class PayloadCodec {
         }
     }
 
-    /**
-     * Extracts {@code [start, end)} from the decompressed payload.
-     *
-     * <p>Decoding stops after {@code end} bytes: the tail of the stream is never
-     * touched, which is the whole point of the layout table.</p>
-     */
     public static byte[] decodeSlice(byte[] payload, long start, long end) throws IOException {
         if (start < 0 || end < start) {
             throw new IllegalArgumentException("bad slice " + start + ".." + end);

@@ -13,33 +13,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
-/**
- * Build-side view of the native-key-root table mask (P1 / V4).
- *
- * <p>When the build ships the native guard, every masked constant written into a
- * runtime table is stored as {@code C ^ mask(slot)} and the patch that links two
- * entries carries the same mask. The mask is derived from the native key root,
- * so the class file contains only a literal ciphertext; recovering {@code C}
- * requires evaluating {@link UmbraKeyRootMask#mask(int)} at run time, i.e. the
- * key root inside the native library.</p>
- *
- * <h3>Ordering contract</h3>
- *
- * <p>The string-encryption pass ({@code order() == 70}) decides whether its v4
- * payloads bind to the native root by checking whether a root was <em>published</em>
- * ({@code PassContext.NATIVE_KEY_ROOT}). Nothing may publish before it, or the
- * string keys would bind to a root the runtime never installs (the runtime root
- * is only reachable through the native loader). The VM2 pass runs at 60, so it
- * creates the mask with {@code publish == false}: it uses the root from the
- * private cache without touching the secret map. The flow-layer passes (85..95)
- * create the mask with {@code publish == true}, which publishes the same bytes
- * before {@code NativeGuardPass} (114) compiles the bridge. Every user therefore
- * sees one identical root and the injected helper's
- * {@code deriveKey(1, 0)} matches the build-side mask.</p>
- *
- * <p>The root is derived deterministically from the build seed, so the same seed
- * still produces a byte-identical archive.</p>
- */
 public final class KeyRootMask {
 
     private static final int ROOT_BYTES = 32;
@@ -70,6 +43,12 @@ public final class KeyRootMask {
         }
         try {
             if (!nativeGuardActive(context)) {
+                return null;
+            }
+            if (!nativeKeyBridgeRequested(context)) {
+                context.stats().text("flow.tableMode", "static");
+                context.log().debug("key-root mask: no native key bridge is requested "
+                        + "(classEncryption off, nativeKey off or fallback accepted); static tier");
                 return null;
             }
             if (!publish && !publisherEnabled(context)) {
@@ -104,6 +83,19 @@ public final class KeyRootMask {
         }
     }
 
+    private static boolean nativeKeyBridgeRequested(PassContext context) {
+        if (!context.config().optionBool("classEncryption.enabled", false)) {
+            return false;
+        }
+        if (!context.config().optionBool("classEncryption.nativeKey", true)) {
+            return false;
+        }
+        if (context.config().optionBool("classEncryption.nativeKey.fallback", false)) {
+            return false;
+        }
+        return true;
+    }
+
     private static boolean publisherEnabled(PassContext context) {
         return context.config().flow().enabled()
                 || context.config().exceptionObfuscation().enabled()
@@ -118,9 +110,7 @@ public final class KeyRootMask {
             return false;
         }
         if (isEclipseRunnableJar(context)) {
-            // The Rsrc loader boots the nested libraries first and the guard is routed
-            // through Rsrc-Main-Class, which never installs the key root the mask needs;
-            // a masked table would throw at class-init time. Static tier instead.
+
             context.stats().text("flow.tableMode", "static");
             if (context.stats().text("flow.tableTier.note") == null) {
                 context.stats().text("flow.tableTier.note", "eclipse-runnable-jar=static");
@@ -134,7 +124,6 @@ public final class KeyRootMask {
                 || context.config().optionBool("layout.forceEntryProtection", false);
     }
 
-    /** True when the manifest declares an Eclipse runnable jar ({@code Rsrc-Main-Class}). */
     private static boolean isEclipseRunnableJar(PassContext context) {
         try {
             io.umbra.core.model.ClassPool.Resource manifest =

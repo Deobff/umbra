@@ -8,22 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Result of analysing a mod container (Minecraft Fabric/Forge/NeoForge/Quilt
- * metadata, mixin configurations and access wideners/transformers).
- *
- * <p>The profile drives three things:</p>
- * <ul>
- *   <li>extra keep rules (entry classes, mixin classes, targets, shadowed
- *       members, access-widened members);</li>
- *   <li>body-shape exemptions for classes whose bytecode is patched from
- *       outside (mixin classes and their targets);</li>
- *   <li>automatic downgrade of protection features that conflict with a mod
- *       loader (archive encryption, native code, resource rewriting, ...).</li>
- * </ul>
- *
- * <p>{@link #NONE} means "not a mod container"; it never changes anything.</p>
- */
 public final class MinecraftProfile {
 
     public static final MinecraftProfile NONE = new MinecraftProfile(false, "",

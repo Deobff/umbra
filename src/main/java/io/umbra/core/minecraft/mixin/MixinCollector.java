@@ -5,19 +5,6 @@ import io.umbra.core.minecraft.MixinAnalysis;
 import java.util.ArrayList;
 import java.util.TreeSet;
 
-/**
- * Accumulates Mixin-derived keep information.
- *
- * <p>All sets are sorted and de-duplicated so that the produced
- * {@link MixinAnalysis} is deterministic for a given class pool: repeated runs
- * and differently ordered inputs yield identical lists. The collector is the
- * only place that formats keep rules, which keeps the {@code owner#name(desc)}
- * shape in one location.</p>
- *
- * <p>Refmap bookkeeping ({@link #refmapFile(String)} /
- * {@link #refmapHit(String, String, String)}) is collected the same way so the
- * report lists exactly which references were translated to a production name.</p>
- */
 public final class MixinCollector {
 
     private final TreeSet<String> mixinClasses = new TreeSet<String>();
@@ -70,14 +57,12 @@ public final class MixinCollector {
         }
     }
 
-    /** Records a refmap resource that contributed mappings. */
     public void refmapFile(String path) {
         if (path != null && !path.isEmpty()) {
             refmapFiles.add(path);
         }
     }
 
-    /** Records one reference translated by a refmap. */
     public void refmapHit(String owner, String reference, String production) {
         if (owner == null || owner.isEmpty() || reference == null || reference.isEmpty()
                 || production == null || production.isEmpty()) {

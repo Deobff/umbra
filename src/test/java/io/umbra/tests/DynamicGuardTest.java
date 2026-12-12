@@ -70,30 +70,6 @@ import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Plain-main tests for the 3.1 unified Java runtime guard and the hardened
- * encrypted-archive loader (no JUnit dependency).
- *
- * <p>Covered:</p>
- * <ul>
- *   <li>detection policy units: JVM arguments/agent args, environment markers,
- *       attach-pid artifacts, JDWP thread names, {@code /proc} TracerPid and
- *       module-map parsing, advertised-port parsing and the real JDWP handshake
- *       (fake server);</li>
- *   <li>the injected template itself: placeholders fully substituted, Java 8
- *       class file, no nested classes, no references to other Umbra classes, one
- *       deterministic shared copy for all passes, idempotent {@code check()},
- *       randomized daemon watchdog without a non-daemon leak, measured timing;</li>
- *   <li>child-JVM detection: clean launches at levels 1-3 on JDK 8/21/26 must
- *       pass (zero false positives), while {@code -javaagent}, JDWP/attach
- *       options, Frida environment markers, a fake {@code .attach_pid<pid>}, a
- *       JDWP listener property and a fake JDWP handshake server are detected with
- *       throw/log/exit/corrupt actions;</li>
- *   <li>integrity-pass reuse of the same guard and the encrypted-loader refusal
- *       of decryption when a guard signal is active, plus tampered encrypted
- *       class payloads still being refused.</li>
- * </ul>
- */
 public final class DynamicGuardTest {
 
     private static int checks;

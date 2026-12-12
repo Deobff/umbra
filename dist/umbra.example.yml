@@ -1,16 +1,9 @@
-# Umbra 3.0 example configuration
-#
-#   java -jar dist/umbra.jar -c umbra.example.yml
-#
-# Every section is optional; the values below are the "maximum protection"
-# preset. Paths are resolved relative to the current working directory.
 
 input: "app.jar"
 output: "app-obf.jar"
 keep:
   - "com.example.Main"
   - "@io.umbra.annotations.Keep"
-seed: 23303
 preserveTimestamps: true
 keepPublicApi: false
 softKeepPublicApi: false
@@ -98,12 +91,7 @@ report:
 protection:
   antiDebug: true
 
-# Advanced options shared by the newer protection modules.
-# See docs/OPTIONS.md for the full list and meanings.
 options:
-  # Archive layout compatibility (Spring Boot fat JAR/WAR, multi-release, JPMS).
-  # Class encryption/integrity/native-guard launchers auto-skip on nested
-  # layouts with a warning; keep them for flat JARs.
   layout.enabled: "true"
   layout.springBoot: "true"
   layout.war: "true"
@@ -131,8 +119,6 @@ options:
   flow.aggressive: "true"
   flow.transpose: "true"
   flow.bogusRanges: "true"
-  # One-time program state: the entry carrier of every protected method advances
-  # on each call, so two identical calls do not take the same guard path.
   otp.enabled: "false"                # on by default for balanced/maximum/aggressive
 
   mba.enabled: "true"
@@ -171,21 +157,14 @@ options:
   antiDebug.jvmti: "true"
   antiDebug.attach: "true"
 
-  # Minecraft mod containers: auto-detected from fabric.mod.json,
-  # META-INF/mods.toml, META-INF/neoforge.mods.toml, mcmod.info, mixin configs
-  # and access wideners. Adaptation keeps entry/@Mod/Mixin/target classes and
-  # turns off class encryption, native code, resources and VM by default.
   minecraft.enabled: "true"
   minecraft.forceVmp: "false"
   minecraft.allowConflicts: "false"
 
-  # Original exclusive body engine (see docs/NOCTURNE.md). When enabled the
-  # engine disables flow/flattening/exception/MBA/VM/native/reference/anti-LLM.
   nocturne.enabled: "false"
   nocturne.variants: "3"
   nocturne.maxInstructions: "4000"
 
-  # Metadata hardening and native anti-Frida/anti-debug guard
   decompilerNoise.enabled: "true"
   decompilerNoise.level: "1"
   antiDebug.nativeGuard: "true"
@@ -194,11 +173,57 @@ options:
   antiDebug.watchdogMs: "4000"
   antiDebug.action: "throw"
 
-  # Encrypt non-class resources inside the encrypted archive
   classEncryption.resources: "true"
   classEncryption.resourceIntegrity: "true"
   classEncryption.manifestMinimal: "true"
 
-  # VM2 coverage
   vm2.indy: "true"
   vm2.constructors: "false"
+
+  salt.enabled: "false"
+  salt.class: "true"
+  salt.method: "true"
+  salt.methodParams: "false"          # 给 private 方法追加 int 参数（跨类闭包安全判定）
+  salt.dispatcher: "true"
+  salt.unifyAccess: "true"
+
+  polyStrings.enabled: "false"
+  polyStrings.ratio: "100"
+  polyStrings.masks: "0"              # 0 = 每类随机 1..4 条掩码
+  polyStrings.traceKey: "true"        # 密钥折进调用点栈帧哈希
+  polyStrings.loop: "mix"             # for | dowhile | mix
+  polyStrings.codec: "mask"           # mask | caesar | iv | pool
+
+  integer.masks: "false"
+  integer.masks.count: "0"            # >0 才生效
+  integer.masks.random: "true"
+  integer.masks.noninvertible: "false"
+
+  numberHash.enabled: "false"
+  numberHash.codec: "mix"             # skid | bitwise | intellij | legacy | vm | mix
+  numberHash.rate: "100"
+
+  opaque.enabled: "false"
+  opaque.renderer: "conditional"      # conditional | switch | exception | unconditional | internal | mix
+  opaque.seed: "static"               # static | enhanced | exception | switch | internal
+  opaque.rate: "100"
+
+  branch.enabled: "false"
+  branch.switchMode: "mix"
+  definalize.enabled: "false"
+
+  flowInts.enabled: "false"
+  flowInts.rate: "100"
+
+  classInitOrder.enabled: "false"
+  classInitOrder.action: "report"     # report | reorderClinit | hoist
+
+  bodyOptimize.enabled: "false"
+  bodyOptimize.deadCode: "true"
+  bodyOptimize.intReuse: "true"
+  bodyOptimize.unusedLocals: "true"
+
+  native.payload: "true"              # 压缩载荷容器
+  native.clinit: "true"               # <clinit> 也翻译成 native
+  native.intrinsics: "true"           # System.arraycopy / String.equals / Integer.valueOf
+  native.targets: ""                  # 空 = 取 native.target+native.arch；可写 "X86_64_WINDOWS,AARCH64_MACOS"

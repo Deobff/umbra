@@ -7,34 +7,6 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/**
- * Build-time bridge to the per-build native key root (analysis finding P0).
- *
- * <p>The root is the single secret every protection layer derives from. It is
- * compiled into the native library only; the Java side never stores it in a
- * constant, so recovering it means reversing the native image instead of reading
- * a loader method (weakness W1).</p>
- *
- * <p>Passes exchange the root through
- * {@link PassContext#putSecret}/{@link PassContext#secret} under
- * {@link PassContext#NATIVE_KEY_ROOT}: the native pass publishes it when it
- * embeds it into the library, every later pass consumes it. This class adds the
- * two lookups the crypto passes need on top of that slot:</p>
- *
- * <ul>
- *   <li>{@link #root(PassContext)} - the published root, or {@code null};</li>
- *   <li>{@link #ensureRoot(PassContext)} - publish-once helper for a producer;</li>
- *   <li>{@link #nativeLoader(ClassPool)} - internal name of the injected native
- *       loader (the class declaring {@code native int register(int, Class)}),
- *       or {@code null} when the build has no native library;</li>
- *   <li>{@link #nativeLibrary(ClassPool, String)} - the JAR entry of the native
- *       library that loader extracts, or {@code null}.</li>
- * </ul>
- *
- * <p>Every lookup is defensive: an absent library, a renamed loader or a failed
- * compilation simply returns {@code null} and the caller falls back to its
- * embedded key. Nothing here throws.</p>
- */
 public final class NativeKeySupport {
 
     public static final String DETERMINISTIC_ROOT_LABEL = "umbra.flow.mask.v1";
@@ -97,10 +69,7 @@ public final class NativeKeySupport {
         if (existing != null && existing.length == ROOT_BYTES) {
             return existing;
         }
-        // One implementation only: BuildRoot.derive is the same
-        // SHA-256(label || LE64(seed)) with the same label, and the pass side
-        // (PassContext.keyRoot) already derives from it. Keeping a second copy
-        // here is exactly the split that DeterminismTest pins together.
+
         byte[] root = io.umbra.core.util.BuildRoot.derive(context.config().seed(),
                 DETERMINISTIC_ROOT_LABEL);
         context.putSecret(PassContext.NATIVE_KEY_ROOT, root);

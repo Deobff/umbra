@@ -7,39 +7,6 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
-/**
- * One reversible step of a number-hash program.
- *
- * <p>A program is a fixed sequence of steps. The emitted bytecode applies the
- * steps in order (that sequence <em>is</em> the decoder), and the build-time
- * encoder applies the inverses in reverse order. Because every step is a
- * bijection on {@code int}, so is the whole program, which is what lets the
- * encoder map a literal to a different constant without losing information.</p>
- *
- * <p>Every step consumes exactly one {@code int} from the operand stack and
- * leaves exactly one, never touches a local and never emits a branch. A
- * sequence of steps can therefore be spliced into any int expression without
- * disturbing the surrounding evaluation order, and {@link #stackNeed()} bounds
- * the extra stack it adds.</p>
- *
- * <p>The invertibility rules matter more than the shapes:</p>
- * <ul>
- *   <li>{@code XOR}/{@code ADD}/{@code SUB} are involutions or negations of
- *       each other, valid for every operand.</li>
- *   <li>{@code MUL} is only invertible for an <b>odd</b> multiplier; an even one
- *       loses the low bit and is rejected at construction time.</li>
- *   <li>{@code ROTL}/{@code ROTR} use {@code IUSHR}, i.e. a real 32-bit
- *       rotation. The reference's {@code >>} version is an arithmetic shift, which
- *       collapses every negative input onto a handful of values (see
- *       {@link Hashes#bitwiseStrict(int)}); it is deliberately not ported.</li>
- *   <li>{@code XORSHIFT16} is {@code x ^ (x >>> 16)}, which is its own inverse:
- *       {@code (x ^ (x>>>16)) ^ ((x ^ (x>>>16)) >>> 16) == x}. Shifts other than
- *       16 need a multi-term inverse and are not offered.</li>
- *   <li>{@code TABLE} permutes the low byte through a 256-entry table and
- *       leaves the upper 24 bits alone; it is inverted by the inverse
- *       permutation, so it is a bijection exactly when the table is.</li>
- * </ul>
- */
 public final class Step {
 
     public static final int KIND_XOR = 1;
@@ -76,10 +43,6 @@ public final class Step {
         return new Step(KIND_SUB, constant, null, null);
     }
 
-    /**
-     * Multiplication by an odd constant. The multiplier must be odd: an even one
-     * is not invertible modulo 2^32 and would silently lose the low bit.
-     */
     public static Step mul(int oddMultiplier) {
         if ((oddMultiplier & 1) == 0) {
             throw new IllegalArgumentException("multiplier must be odd: " + oddMultiplier);
@@ -109,10 +72,6 @@ public final class Step {
         return new Step(KIND_NEG, 0, null, null);
     }
 
-    /**
-     * Low-byte permutation step. {@code forward} is the table the emitted
-     * decoder reads, {@code inverse} is the table the encoder applies.
-     */
     public static Step table(String forward, String inverse) {
         if (forward == null || inverse == null) {
             throw new IllegalArgumentException("table");
@@ -131,7 +90,6 @@ public final class Step {
         return operand;
     }
 
-    /** Extra operand-stack slots this step needs on top of the incoming value. */
     public int stackNeed() {
         switch (kind) {
             case KIND_XOR:
@@ -151,7 +109,6 @@ public final class Step {
         }
     }
 
-    /** Forward evaluation: the build-time mirror of {@link #emit(InsnList)}. */
     public int apply(int value) {
         switch (kind) {
             case KIND_XOR:
@@ -177,7 +134,6 @@ public final class Step {
         }
     }
 
-    /** Inverse evaluation, used by the encoder. */
     public int invert(int value) {
         switch (kind) {
             case KIND_XOR:
@@ -203,13 +159,6 @@ public final class Step {
         }
     }
 
-    /**
-     * Emits the forward transformation: one int in, one int out.
-     *
-     * <p>{@code ROTL} is the interesting shape. It needs two copies of the
-     * value, so it uses {@code DUP ... SWAP ... IOR}; the reference's expression
-     * form used {@code ISHR} there and therefore lost the sign bit.</p>
-     */
     public void emit(InsnList out) {
         switch (kind) {
             case KIND_XOR:
@@ -263,11 +212,6 @@ public final class Step {
         }
     }
 
-    /**
-     * Emits {@code t[value & 0xFF] | (value & 0xFFFFFF00)} using
-     * {@code String.charAt} as the table load, so the step needs no field, no
-     * helper method and no local.
-     */
     private static void emitTable(InsnList out, String lookupTable) {
         out.add(new InsnNode(Opcodes.DUP));
         out.add(new LdcInsnNode(lookupTable));
@@ -281,17 +225,12 @@ public final class Step {
         out.add(new InsnNode(Opcodes.IOR));
     }
 
-    /** Build-time mirror of {@link #emitTable(InsnList, String)}. */
     public static int lookup(String lookupTable, int value) {
         int index = value & 0xFF;
         int mapped = lookupTable.charAt(index);
         return mapped | (value & 0xFFFFFF00);
     }
 
-    /**
-     * Modular inverse of an odd {@code int} modulo 2^32 (Newton iteration,
-     * five rounds are enough because each doubles the correct low-bit count).
-     */
     static int modularInverse(int odd) {
         int inverse = odd;
         for (int i = 0; i < 5; i++) {

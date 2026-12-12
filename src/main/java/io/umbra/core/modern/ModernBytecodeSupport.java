@@ -16,27 +16,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Keeps the class-file structures that ASM's {@code ClassRemapper} does not fully
- * own consistent with a rename: record components, {@code PermittedSubclasses},
- * {@code NestHost}/{@code NestMembers} and {@code invokedynamic} bootstrap data.
- *
- * <p>The algorithms handle (RecordComponent.resolveReferences
- * + applyFieldRenames, PermittedSubclassesAttribute.removeTrimmedSubclasses,
- * BootstrapMethodEntry.updateObjectMethodsNames, ResolvedInvokeDynamic lambda
- * following) and the default name exclusions of ZKM's NameExclusionSet.</p>
- *
- * <p>Anything this class cannot prove consistent is left untouched and counted in
- * {@link Report#skipped}: a half-renamed record or bootstrap table is worse than a
- * name that keeps its original spelling.</p>
- */
 public final class ModernBytecodeSupport {
 
-    /** ZKM NameExclusionSet: {@code *.* $deserializeLambda$(java.lang.invoke.SerializedLambda)}. */
     public static final String DESERIALIZE_LAMBDA = "$deserializeLambda$";
-    /** ZKM NameExclusionSet: {@code *.* lambda$*(*)}. */
+
     public static final String LAMBDA_BODY_PREFIX = "lambda$";
-    /** Descriptor the JVM looks {@code $deserializeLambda$} up with. */
+
     public static final String SERIALIZED_LAMBDA_DESCRIPTOR =
             "(Ljava/lang/invoke/SerializedLambda;)Ljava/lang/Object;";
 
@@ -51,12 +36,6 @@ public final class ModernBytecodeSupport {
     private ModernBytecodeSupport() {
     }
 
-    /**
-     * True for the methods ZKM keeps stable by default because the JDK resolves them
-     * by name at run time: {@code $deserializeLambda$(SerializedLambda)} (called by
-     * {@code SerializedLambda.readResolve}) and the synthetic {@code lambda$*} bodies
-     * (named inside the serialized form).
-     */
     public static boolean isLambdaSerializationHook(String methodName) {
         if (methodName == null) {
             return false;
@@ -64,30 +43,19 @@ public final class ModernBytecodeSupport {
         return DESERIALIZE_LAMBDA.equals(methodName) || methodName.startsWith(LAMBDA_BODY_PREFIX);
     }
 
-    /** Counters handed back to the pass and published as {@code modern.*} statistics. */
     public static final class Report {
-        /** Record components whose field and accessor were linked to one name. */
+
         public int records;
-        /** Permitted-subclass entries dropped because the subclass is gone. */
+
         public int sealed;
-        /** Nest entries remapped or dropped. */
+
         public int nest;
-        /** invokedynamic call sites validated or rewritten. */
+
         public int indy;
-        /** Structures left untouched because the mapping could not be proven safe. */
+
         public int skipped;
     }
 
-    /**
-     * Phase 1 (before the remap): make the backing field, the accessor and therefore
-     * the record component share one name.
-     *
-     * <p>A record component must name a field <em>and</em> an accessor with the same
-     * spelling, but Umbra maps fields and methods under different keys, so without
-     * this step the two halves drift apart and {@code Class.getRecordComponents()}
-     * throws {@code ClassFormatError}. The direction follows ZKM: the accessor is
-     * pulled onto the field's mapped name.</p>
-     */
     public static void linkRecordComponents(ClassNode node, MappingSet mappings, Report report) {
         if (node == null || node.recordComponents == null || node.recordComponents.isEmpty()) {
             return;
@@ -115,10 +83,6 @@ public final class ModernBytecodeSupport {
         }
     }
 
-    /**
-     * Phase 2 (before the remap, while the names are still the originals): validate
-     * and rewrite {@code invokedynamic} call sites.
-     */
     public static void rewriteInvokeDynamic(ClassNode node, ClassPool pool, MappingSet mappings,
                                             Set<String> memberRenamable, Report report) {
         if (node == null || node.methods == null) {
@@ -142,9 +106,7 @@ public final class ModernBytecodeSupport {
                 if (LAMBDA_METAFACTORY.equals(bootstrap.getOwner())) {
                     rewriteLambdaName(indy, pool, mappings, memberRenamable, report);
                 } else if (STRING_CONCAT_FACTORY.equals(bootstrap.getOwner())) {
-                    // The call-site name is the bootstrap method, never a member name:
-                    // only the two factory entry points are legal here, and the recipe
-                    // and the appended constants must keep their exact spelling.
+
                     if (MAKE_CONCAT.equals(indy.name) || MAKE_CONCAT_WITH_CONSTANTS.equals(indy.name)) {
                         report.indy++;
                     } else {
@@ -157,11 +119,6 @@ public final class ModernBytecodeSupport {
         }
     }
 
-    /**
-     * Phase 1b (before the remap): count the sealed/nest entries whose class name
-     * actually moves. The remap itself is done by ASM; this is the observable half
-     * of the statistics, the drop half is counted in {@link #rewriteAttributes}.
-     */
     public static void countRemappedAttributes(ClassNode node, MappingSet mappings, Report report) {
         if (node == null) {
             return;
@@ -186,13 +143,6 @@ public final class ModernBytecodeSupport {
         }
     }
 
-    /**
-     * Phase 2b: the compiler-generated {@code $deserializeLambda$} compares the
-     * capturing class name against a string constant. ZKM follows those arguments
-     * (MethodFlowAnalyzer.traceDeserializeLambdaArguments); without the same step a
-     * renamed class decrypts its own old name and every deserialization ends in
-     * {@code IllegalArgumentException: Invalid lambda deserialization}.
-     */
     public static void rewriteDeserializeLambda(ClassNode node, MappingSet mappings, Report report) {
         if (node == null || node.methods == null) {
             return;
@@ -228,13 +178,6 @@ public final class ModernBytecodeSupport {
         }
     }
 
-    /**
-     * Phase 3 (after the remap): drop references to classes that no longer exist.
-     *
-     * <p>A {@code NestHost} pointing at a removed class is a load-time failure, and a
-     * {@code PermittedSubclasses} entry for a removed class makes the sealed
-     * hierarchy disagree with the archive, so both are cleaned here.</p>
-     */
     public static void rewriteAttributes(ClassNode node, Set<String> removedClasses, Report report) {
         if (node == null || removedClasses == null || removedClasses.isEmpty()) {
             return;
@@ -277,8 +220,7 @@ public final class ModernBytecodeSupport {
         }
         ClassNode functionalInterface = pool.getClass(returned.getInternalName());
         if (functionalInterface == null || !memberRenamable.contains(functionalInterface.name)) {
-            // JDK or kept interface: its method names never move, so the call-site
-            // name must keep its original spelling.
+
             report.indy++;
             return;
         }
@@ -303,9 +245,7 @@ public final class ModernBytecodeSupport {
 
     private static void rewriteObjectMethodsRecipe(ClassNode node, InvokeDynamicInsnNode indy,
                                                    MappingSet mappings, Report report) {
-        // ObjectMethods.bootstrap(Lookup, String, Type, Class<?> recordClass, String names, MethodHandle...)
-        // reaches the class file as {Class, String, MethodHandle...}: the names live at index 1
-        // (ZKM BootstrapMethodEntry.updateObjectMethodsNames starts at the same index).
+
         if (indy.bsmArgs == null || indy.bsmArgs.length < 2 || !(indy.bsmArgs[1] instanceof String)) {
             report.skipped++;
             return;

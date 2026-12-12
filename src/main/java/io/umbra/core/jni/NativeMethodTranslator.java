@@ -31,28 +31,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Translates one Java method body into C statements that execute the same
- * semantics through JNI.
- *
- * <p>The generated function is a stack machine: {@code st[]} is the operand
- * stack in JVM <em>slot</em> units (so a {@code long}/{@code double} occupies two
- * slots, exactly like the JVM), {@code lc[]} holds the local variables and
- * {@code sp} is the operand stack pointer. ASM's {@link Analyzer} supplies the
- * stack depth and local-variable kinds at every instruction; the emitted code
- * re-synchronises {@code sp} at every instruction, which keeps branches simple
- * and self-checking. Branches become {@code goto} labels, switches become C
- * {@code switch} statements, JNI calls are followed by exception checks that
- * jump to the matching translated catch handler (with runtime
- * {@code IsInstanceOf} dispatch) or return with the exception still pending.</p>
- *
- * <p>Methods whose bytecode uses features outside the supported set are
- * rejected with {@link UnsupportedException} and are left as Java methods by the
- * caller.</p>
- */
 public final class NativeMethodTranslator implements Opcodes {
 
     public static final class UnsupportedException extends Exception {
@@ -82,6 +64,7 @@ public final class NativeMethodTranslator implements Opcodes {
     private final Map<Integer, Integer> dispatchByInstruction = new HashMap<Integer, Integer>();
     private final Map<Integer, ExcSet> dispatchSets = new LinkedHashMap<Integer, ExcSet>();
     private final Map<String, Integer> dispatchKeys = new HashMap<String, Integer>();
+    private Random maskRandom;
     private int maxStackSlots;
     private int instructionCount;
 
@@ -91,12 +74,6 @@ public final class NativeMethodTranslator implements Opcodes {
         this(owner, method, generator, false);
     }
 
-    /**
-     * @param allowClassInitializer when true, {@code <clinit>()V} is accepted and
-     *        translated like any other method. The caller is responsible for
-     *        renaming it and for synthesising a Java initializer that loads the
-     *        library and calls it.
-     */
     public NativeMethodTranslator(String owner, MethodNode method, CGenerator generator,
                                   boolean allowClassInitializer) {
         this.owner = owner;
@@ -250,6 +227,12 @@ public final class NativeMethodTranslator implements Opcodes {
             out.append("    lc[").append(slot).append("].").append(slotMember(type))
                     .append(" = _a").append(i).append(";\n");
             slot += type.equals("J") || type.equals("D") ? 2 : 1;
+        }
+        if (generator.flowNoiseEnabled()) {
+            int noise = nextMask32();
+            out.append("    { volatile umbra_u32 _p = (umbra_u32)0x")
+                    .append(Integer.toHexString(noise))
+                    .append("u; if (((_p * (_p + 1u)) & 1u) == 1u) { memset(st, 0, 1); } }\n");
         }
         for (int i = 0; i < instructions.length; i++) {
             Frame<BasicValue> frame = frames[i];
@@ -805,21 +788,51 @@ public final class NativeMethodTranslator implements Opcodes {
     private void emitLdcInsn(LdcInsnNode insn, int index) throws UnsupportedException {
         Object constant = insn.cst;
         if (constant instanceof Integer) {
-            pushInt("(jint)0x" + Integer.toHexString(((Integer) constant).intValue()) + "u");
+            int value = ((Integer) constant).intValue();
+            if (generator.constantMaskEnabled()) {
+                int mask = nextMask32();
+                line("{ volatile umbra_u32 _k = (umbra_u32)0x" + Integer.toHexString(mask)
+                        + "u; st[sp].i = (jint)(_k ^ (umbra_u32)0x"
+                        + Integer.toHexString(value ^ mask) + "u); sp += 1; }");
+            } else {
+                pushInt("(jint)0x" + Integer.toHexString(value) + "u");
+            }
             return;
         }
         if (constant instanceof Long) {
-            pushLong("(jlong)0x" + Long.toHexString(((Long) constant).longValue()) + "ull");
+            long value = ((Long) constant).longValue();
+            if (generator.constantMaskEnabled()) {
+                long mask = nextMask64();
+                line("{ volatile umbra_u64 _k = (umbra_u64)0x" + Long.toHexString(mask)
+                        + "ull; st[sp].j = (jlong)(_k ^ (umbra_u64)0x"
+                        + Long.toHexString(value ^ mask) + "ull); sp += 2; }");
+            } else {
+                pushLong("(jlong)0x" + Long.toHexString(value) + "ull");
+            }
             return;
         }
         if (constant instanceof Float) {
             int bits = Float.floatToRawIntBits(((Float) constant).floatValue());
-            pushFloat("umbra_make_f((umbra_u32)0x" + Integer.toHexString(bits) + "u)");
+            if (generator.constantMaskEnabled()) {
+                int mask = nextMask32();
+                line("{ volatile umbra_u32 _k = (umbra_u32)0x" + Integer.toHexString(mask)
+                        + "u; st[sp].f = umbra_make_f((umbra_u32)(_k ^ (umbra_u32)0x"
+                        + Integer.toHexString(bits ^ mask) + "u)); sp += 1; }");
+            } else {
+                pushFloat("umbra_make_f((umbra_u32)0x" + Integer.toHexString(bits) + "u)");
+            }
             return;
         }
         if (constant instanceof Double) {
             long bits = Double.doubleToRawLongBits(((Double) constant).doubleValue());
-            pushDouble("umbra_make_d((umbra_u64)0x" + Long.toHexString(bits) + "ull)");
+            if (generator.constantMaskEnabled()) {
+                long mask = nextMask64();
+                line("{ volatile umbra_u64 _k = (umbra_u64)0x" + Long.toHexString(mask)
+                        + "ull; st[sp].d = umbra_make_d((umbra_u64)(_k ^ (umbra_u64)0x"
+                        + Long.toHexString(bits ^ mask) + "ull)); sp += 2; }");
+            } else {
+                pushDouble("umbra_make_d((umbra_u64)0x" + Long.toHexString(bits) + "ull)");
+            }
             return;
         }
         if (constant instanceof String) {
@@ -923,12 +936,6 @@ public final class NativeMethodTranslator implements Opcodes {
         }
     }
 
-    /**
-     * Emits the lazily resolved jfieldID for one call site. The slot is shared by
-     * every reference to the same member (CGenerator.newIdSite dedupes on
-     * owner/name/descriptor/isStatic), so the Get*FieldID round trip happens once
-     * per member instead of once per call site.
-     */
     private void emitFieldResolution(int id, int classIndex, boolean isStatic,
                                      FieldInsnNode insn, String branch, String idVar) {
         line("    jfieldID " + idVar + ";");
@@ -970,8 +977,7 @@ public final class NativeMethodTranslator implements Opcodes {
         String returnType = JniNames.returnType(insn.desc);
         String suffix = jniTypeName(returnType);
         String idVar = "_mid" + tempCounter++;
-        // One shared slot per member: the resolve block runs at most once and
-        // publishes the id with a release store before the ready flag.
+
         line("    jmethodID " + idVar + ";");
         line("    if (!UMBRA_ATOMIC_LOAD(&umbra_ids[" + id + "].ready)) {");
         line("        jclass _c = umbra_class(env, " + classIndex + ");");
@@ -1177,21 +1183,12 @@ public final class NativeMethodTranslator implements Opcodes {
         line("}");
     }
 
-    /**
-     * Emits the post-instruction pending-exception transfer.
-     *
-     * <p>Only instructions that may throw <em>and</em> can fall through to the next
-     * instruction need it: a {@code goto}/{@code return}/{@code athrow} already
-     * transfers control, so a check appended after one would be unreachable code.
-     * The two tables below are the JVM specification's lists, not a heuristic.</p>
-     */
     private void emitPostCheck(int opcode, int index) {
         if (mayThrow(opcode) && fallsThrough(opcode)) {
             line("if ((*env)->ExceptionCheck(env)) " + exceptionBranch(index));
         }
     }
 
-    /** Opcodes that can raise a Java exception through a JNI call or a VM check. */
     static boolean mayThrow(int opcode) {
         switch (opcode) {
             case GETSTATIC:
@@ -1237,7 +1234,6 @@ public final class NativeMethodTranslator implements Opcodes {
         }
     }
 
-    /** Opcodes after which the next instruction is not reachable by fall-through. */
     static boolean fallsThrough(int opcode) {
         switch (opcode) {
             case GOTO:
@@ -1256,12 +1252,6 @@ public final class NativeMethodTranslator implements Opcodes {
         }
     }
 
-    /**
-     * Emits one of the JDK calls from {@link IntrinsicTable} as direct JNI
-     * primitives.
-     *
-     * @return false when the call must fall back to the generic invoke path.
-     */
     private boolean emitIntrinsic(String intrinsic, int index) {
         String branch = exceptionBranch(index);
         if (IntrinsicTable.STRING_LENGTH.equals(intrinsic)) {
@@ -1346,15 +1336,6 @@ public final class NativeMethodTranslator implements Opcodes {
         return false;
     }
 
-    /**
-     * Array element read.
-     *
-     * <p>A {@code null} array reference must raise {@code NullPointerException}
-     * before JNI is called; handing NULL to {@code Get*ArrayRegion} is undefined in
-     * the JNI specification and crashed the VM instead of throwing. The {@code if}
-     * guard also keeps the region call off the NULL path, which is why the check
-     * cannot be a plain trailing {@code ExceptionCheck}.</p>
-     */
     private void emitArrayLoad(int opcode, int index) throws UnsupportedException {
         String position = popInt();
         String array = popRef();
@@ -1425,14 +1406,13 @@ public final class NativeMethodTranslator implements Opcodes {
         if (reference) {
             line("    st[sp].l = (jobject)(" + value + "); sp += 1;");
         } else {
-            // long/double occupy two JVM stack slots, exactly like pushLong/pushDouble.
+
             line("    st[sp]." + member + " = (" + ctype + ")(" + value + "); sp += "
                     + ((member == 'j' || member == 'd') ? 2 : 1) + ";");
         }
         line("}");
     }
 
-    /** Array element write with the same NULL guard as {@link #emitArrayLoad}. */
     private void emitArrayStore(int opcode, int index) throws UnsupportedException {
         String value = popStackValue(opcode);
         String position = popInt();
@@ -1679,6 +1659,24 @@ public final class NativeMethodTranslator implements Opcodes {
 
     private void line(String text) {
         out.append("        ").append(text).append('\n');
+    }
+
+    private Random maskRandom() {
+        if (maskRandom == null) {
+            maskRandom = new Random(generator.maskSeed()
+                    ^ ((long) method.name.hashCode() << 32) ^ method.desc.hashCode());
+        }
+        return maskRandom;
+    }
+
+    private int nextMask32() {
+        int mask = maskRandom().nextInt();
+        return mask == 0 ? 0x5A17 : mask;
+    }
+
+    private long nextMask64() {
+        long mask = maskRandom().nextLong();
+        return mask == 0L ? 0x5A17L : mask;
     }
 
     private String exceptionBranch(int index) {

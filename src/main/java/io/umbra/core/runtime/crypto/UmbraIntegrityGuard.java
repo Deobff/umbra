@@ -21,27 +21,6 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
-/**
- * Startup integrity / anti-tamper guard.
- *
- * <p>Runtime template: no nested/anonymous classes, no references to other
- * Umbra classes except {@link UmbraCrypto} (remapped at injection time). The
- * pass computes, after the archive is written, a sealed manifest of per-entry
- * SHA-256 digests (excluding this class and the manifest itself) plus an
- * aggregate digest; this guard re-computes it at startup and on a background
- * watchdog.</p>
- *
- * <ul>
- *   <li>level 1 - verify the aggregate manifest digest only.</li>
- *   <li>level 2 - verify the aggregate and every class entry digest.</li>
- *   <li>level 3 - verify every entry digest and re-verify periodically.</li>
- * </ul>
- *
- * <p>Failures are routed through the configured action. Missing management
- * APIs or an exploded (non-JAR) deployment are treated as "cannot verify" and
- * silently skipped so normal launches never false-positive; a present JAR with
- * a missing/broken manifest is treated as tampering.</p>
- */
 public final class UmbraIntegrityGuard {
 
     private static final String DIGEST_ENTRY = "@@DIGEST@@";

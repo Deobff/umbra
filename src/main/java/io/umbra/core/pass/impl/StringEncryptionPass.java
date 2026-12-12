@@ -41,53 +41,6 @@ import java.util.Set;
 import io.umbra.core.pass.impl.shape.ShapeSelector;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Replaces string constants with encrypted payloads and a call to an injected
- * decryptor (or an {@code invokedynamic} call site).
- *
- * <p>Engine v2 adds per-site cipher selection. Each encrypted site carries an
- * engine code and is decrypted with the matching stream cipher:</p>
- *
- * <ul>
- *   <li>{@code string.engine=xor|rc4|chacha20|aes-ctr|speck} - one engine for
- *       every site (default: the {@code string.strength} preset, ChaCha20 for
- *       strengths 2/3);</li>
- *   <li>{@code string.engine=auto} - a deterministic per-site rotation over
- *       {@code string.engineOrder} (default {@code chacha20,aes-ctr,rc4,speck}),
- *       so one archive mixes several ciphers and no single cryptanalytic path
- *       covers all strings.</li>
- * </ul>
- *
- * <p>The remaining protection features are unchanged from v1 and stay
- * compatible:</p>
- * <ul>
- *   <li>256-bit keys derived per class ({@code string.perClassKey}) and stored
- *       in one synthetic {@code private static final String} field per class;
- *       call sites reference that field, so no key literal appears next to the
- *       payload.</li>
- *   <li>Payload splitting ({@code string.split}) across several Base64
- *       constants that are reassembled at runtime.</li>
- *   <li>Per-call-site memoization ({@code string.cache}).</li>
- *   <li>Optional {@code invokedynamic} mode ({@code string.indy}).</li>
- *   <li>{@code string.strength} 1..3 presets; explicit options override a
- *       preset.</li>
- *   <li>{@code string.encryptAll} lowers the minimum length to 1 so even
- *       one-character literals and constant fields are covered.</li>
- *   <li>{@code string.wipe} makes the injected decryptor zero every
- *       intermediate byte/char buffer.</li>
- *   <li>{@code string.stackTraceHide} replaces a decryption failure with a
- *       sanitized exception that has an empty stack trace.</li>
- *   <li>{@code string.otpEngines} (with {@code otp.enabled}) stores two
- *       ciphertexts of the same value under two different engines and lets the
- *       one-time state's alternating carrier bit pick the decryption path on
- *       every call; {@code string.otpMaxSites} caps how many sites per class get
- *       the doubled payload.</li>
- * </ul>
- *
- * <p>Strings that are bootstrap arguments of an existing {@code invokedynamic}
- * instruction (string-concat recipes, lambda recipes) and annotation values are
- * never touched: they are not {@code LDC} instructions in method code.</p>
- */
 public final class StringEncryptionPass implements Pass {
 
     private static final String ANNOTATION = "Lio/umbra/annotations/StringEncryption;";
@@ -775,10 +728,7 @@ public final class StringEncryptionPass implements Pass {
     }
 
     private static void addClassKeyField(ClassNode node, String name, byte[] classKey) {
-        // No ConstantValue attribute: the key must not be readable as a single
-        // constant-pool string next to the field. It is assembled in <clinit>
-        // from two fragments, so a naive "dump the constant pool" attack only
-        // sees halves that still have to be concatenated at runtime.
+
         FieldNode field = new FieldNode(
                 Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC,
                 name, CLASS_KEY_FIELD_DESC, null, null);
@@ -1149,7 +1099,7 @@ public final class StringEncryptionPass implements Pass {
         String accessorName = null;
         for (int i = 0; i < count; i++) {
             if (chunkOf[i] >= 0) {
-                accessorName = "z$q" + Integer.toHexString(
+                accessorName = "u$q" + Integer.toHexString(
                         run.context.random().nextInt() | 1);
                 break;
             }

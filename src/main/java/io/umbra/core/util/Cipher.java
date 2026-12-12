@@ -13,32 +13,6 @@ import javax.crypto.Mac;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/**
- * Symmetric cryptography used by Umbra's data-protection passes.
- *
- * <p>This class is the build-time counterpart of the injected runtime helpers
- * ({@code UmbraCrypto}, {@code UmbraStringDecryptor}, {@code UmbraIndyBootstrap},
- * {@code UmbraClassLoader}). The wire format and every key-derivation formula
- * here is mirrored byte-for-byte in those templates; any change must be made on
- * both sides and is covered by {@code CryptoTest}.</p>
- *
- * <p>Primitives:</p>
- * <ul>
- *   <li>{@link Algorithm#CHACHA20} - RFC 8439 (RFC 7539) ChaCha20, 20 rounds,
- *       96-bit nonce, 32-bit block counter, 256-bit key.</li>
- *   <li>{@link Algorithm#AES_CTR} - AES-256 in CTR mode through
- *       {@code javax.crypto} (JDK 8+).</li>
- *   <li>{@link Algorithm#XOR} - fast xorshift64 stream for weak/legacy string
- *       payloads; explicitly not cryptographically strong.</li>
- *   <li>HMAC-SHA-256 for authenticated class payloads and constant-time tag
- *       comparison.</li>
- * </ul>
- *
- * <p>The legacy {@link #encrypt(String, long)} / {@link #decrypt(String, long)}
- * pair keeps working for existing call sites (virtualization, reference
- * obfuscation) and now uses ChaCha20 with a 256-bit key derived from the
- * 64-bit site key.</p>
- */
 public final class Cipher {
 
     public static final int KEY_BYTES = 32;

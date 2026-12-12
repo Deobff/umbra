@@ -6,7 +6,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** Lightweight hierarchy node used by the renamer and the frame-computing writer. */
 public final class ClassInfo {
 
     public enum Source {

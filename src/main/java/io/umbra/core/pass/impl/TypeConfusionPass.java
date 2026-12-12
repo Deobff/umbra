@@ -29,41 +29,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Type-confusion pass (KBox {@code typeConfusion} parity).
- *
- * <p>Removes static type information from selected internal call and field
- * traffic by routing it through {@code Object}/{@code Object[]} carriers, so a
- * decompiler cannot reconstruct the true parameter and field types:</p>
- *
- * <ul>
- *   <li><b>Level 1 - call ABI.</b> Every selected {@code private static}
- *       method gets a synthetic static trampoline
- *       {@code ([Ljava/lang/Object;)Ljava/lang/Object;} (or {@code ...)V}) in
- *       the same class. Call sites inside the declaring class are rewritten to
- *       box their arguments into an {@code Object[]}, call the trampoline and
- *       unbox the result. The original method stays intact and is called by the
- *       trampoline, so recursion, method handles, lambdas and reflection keep
- *       working; only the call sites lose their static signature.</li>
- *   <li><b>Level 2 - static field carriers.</b> Eligible {@code private static}
- *       non-final fields are re-typed to {@code Object}, their implicit zero
- *       initialisation is replaced by a boxed default value at the start of
- *       {@code <clinit>}, and every read/write inside the declaring class is
- *       wrapped in box/unbox. The field's real type only survives as a cast in
- *       generated code.</li>
- * </ul>
- *
- * <p>Refusals are deliberate: constructors and {@code <clinit>} are never call
- * targets, methods/fields observed from outside the declaring class (nestmate
- * direct access, keep rules, reflection-derived keep rules,
- * {@code io.umbra.annotations.Keep}) are skipped, and every transformed method
- * is verified on a copy with the shared {@link MethodGate} before it is
- * committed. A class whose post-transform bytes do not serialize is rolled
- * back completely (methods and fields), so the pass can never break a valid
- * input. Verification failures are counted, not silently ignored.</p>
- *
- * <p>Deterministic for a seed and bounded per method and per class.</p>
- */
 public final class TypeConfusionPass implements Pass {
 
     private static final String OBJECT = "Ljava/lang/Object;";

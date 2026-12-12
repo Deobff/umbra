@@ -2,29 +2,6 @@ package io.umbra.core.jni.guard;
 
 import io.umbra.core.jni.JniNames;
 
-/**
- * Emits the platform-specific part of the Umbra 3.1 dynamic native guard.
- *
- * <p>Windows (primary):</p>
- * <ul>
- *   <li>quick checks (safe for the per-native-method tick): debugger/PEB via the
- *       classic block, timing-drift of the watchdog check calls, randomized
- *       guard-page/no-access scan of a few sampled pages of the guard image,
- *       randomized code-section byte sampling (offsets/bytes produced at
- *       protection time by {@link PeImage#codeSamples});</li>
- *   <li>deep checks (startup + every few watchdog passes only): remote-thread
- *       start addresses outside every loaded module, {@code MEM_PRIVATE}
- *       read+execute memory outside the image, unbacked/manually mapped module
- *       anomalies, opt-in external process-handle scan (level 3).</li>
- * </ul>
- *
- * <p>Linux (best effort): {@code /proc/self/status} {@code TracerPid},
- * {@code /proc/self/maps} Frida/gum markers, Frida environment markers are
- * covered by the Java template; a one-shot {@code ptrace(PTRACE_TRACEME)}
- * self-check is used at startup. Code-section byte sampling is PE-only because
- * the sampling offsets are RVAs; the file digest still covers the loaded
- * library. Other platforms keep the loadable portable stub.</p>
- */
 final class GuardDynamicCode {
 
     private GuardDynamicCode() {

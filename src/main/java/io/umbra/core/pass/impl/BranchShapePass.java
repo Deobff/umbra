@@ -31,59 +31,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Branch shape normalisation, ported from the reference implementation's branch family
- * ({@code transform/impl/the negation transformer.java} and
- * {@code transform/impl/SwitchTransformer.java}).
- *
- * <h3>What is ported, and what the references actually did</h3>
- *
- * <p>Neither reference transformer runs in the reference implementation: {@code
- * the negation transformer} is absent from {@code the reference pipeline}
- * and negates <em>integer constants</em> rather than branches
- * ({@code docs/port/SPEC-skid.md} section 14), and {@code SwitchTransformer}
- * only re-hashes the selector and the case keys of an existing switch
- * (section 15), which lowers to exactly the same switch shape. The technique
- * this pass implements is the shape rewrite both of them are reaching for:
- * rewrite the control flow, leave the data flow alone.</p>
- *
- * <h3>Two sub-transforms, one order</h3>
- *
- * <ol>
- *   <li><b>Switch normalisation</b> ({@code branch.switchMode}): a
- *       {@code tableswitch}/{@code lookupswitch} becomes an if-else chain
- *       ({@code toIf}), or a run of {@code IF_ICMPEQ}/{@code IF_ICMPNE}
- *       comparisons against one local becomes a switch ({@code toSwitch}).
- *       {@code mix} decides per site.</li>
- *   <li><b>Branch negation</b> ({@code branch.negateRate}): every surviving
- *       conditional jump {@code IFxx t} becomes {@code IF!xx skip; GOTO t;
- *       skip:}. Both paths are preserved, only the physical layout changes, so
- *       a decompiler loses the {@code if/else} nesting it inferred from
- *       fallthrough order.</li>
- * </ol>
- *
- * <p>Switch shapes are normalised <em>before</em> branches are negated on
- * purpose: the if-chain detector must see the shape javac actually emits
- * ({@code IF_ICMPNE} to the next check with the body in between), and
- * negating first would replace those comparisons with the inverted-goto form.
- * Sites created by the normaliser are excluded from the negation scan only in
- * the sense that the negation scan walks the instruction list once; it never
- * revisits the same jump twice.</p>
- *
- * <h3>Safety</h3>
- *
- * <p>Every rewritten method goes through {@link MethodGate}: copy, transform,
- * verify, commit. A chain is only merged when its structure proves the stack
- * depth cannot change (each intermediate check is entered solely from the
- * previous check's branch, and every case body transfers control
- * unconditionally), and only when no externally referenced label lives inside
- * the rewritten span. Anything doubtful is skipped and counted rather than
- * guessed at.</p>
- *
- * <p>All randomness comes from a per-method stream derived from the build seed
- * ({@link BuildRoot}), so the same seed produces byte-identical output
- * regardless of how many other methods or classes were processed first.</p>
- */
 public final class BranchShapePass implements Pass {
 
     private static final int MODE_NONE = 0;
@@ -106,17 +53,6 @@ public final class BranchShapePass implements Pass {
             "branch.skipped.gate", "branch.skipped.transform"
     };
 
-    /**
-     * Inverse conditional-jump opcode table, indexed by opcode; {@code -1} for
-     * everything that is not a conditional branch.
-     *
-     * <p>The JVM has exactly sixteen conditional branch instructions. Floating
-     * point and long comparisons are not branches: {@code lcmp}/{@code fcmpl}/
-     * {@code fcmpg}/{@code dcmpl}/{@code dcmpg} push an int, and the resulting
-     * {@code IF&lt;cond&gt;} is negated like any other. The table is therefore
-     * exhaustive over opcodes, and {@code BranchTest} reflects over
-     * {@link Opcodes} to pin that claim instead of trusting it.</p>
-     */
     private static final int[] INVERSE = new int[256];
 
     static {
@@ -136,7 +72,6 @@ public final class BranchShapePass implements Pass {
         INVERSE[right] = left;
     }
 
-    /** Inverse of a conditional branch opcode, or {@code -1} for anything else. */
     public static int inverseOpcode(int opcode) {
         if (opcode < 0 || opcode >= INVERSE.length) {
             return -1;
@@ -144,14 +79,13 @@ public final class BranchShapePass implements Pass {
         return INVERSE[opcode];
     }
 
-    /** True for the sixteen conditional branch opcodes and nothing else. */
     public static boolean isConditionalJump(int opcode) {
         return inverseOpcode(opcode) >= 0;
     }
 
     @Override
     public String name() {
-        return "branch-shape";
+        return "branch-shaping";
     }
 
     @Override
@@ -220,10 +154,7 @@ public final class BranchShapePass implements Pass {
                         continue;
                     }
                     if (result.sites() == 0) {
-                        // Nothing was rewritten, but the methods that refused a site
-                        // (a degenerate branch, an unmergeable chain) are still
-                        // accountable: the count is how a caller notices that a
-                        // class came out shape-identical.
+
                         classSitesSkipped += result.sitesSkipped;
                         continue;
                     }
@@ -233,12 +164,7 @@ public final class BranchShapePass implements Pass {
                                 node.name, method.name);
                         continue;
                     }
-                    // Commit a *second* copy: MethodGate.verify has just serialised
-                    // `work` (and its labels) through one ClassWriter, and ASM resolves
-                    // a Label in place, so a later ClassWriter reusing those Label
-                    // objects writes jumps against the previous writer's offsets - the
-                    // result still passes its own verifier but jumps into the middle of
-                    // instructions. A fresh copy gives the final writer virgin labels.
+
                     MethodGate.commit(method, MethodGate.copy(work));
                     classMethods++;
                     classNegated += result.negated;
@@ -300,9 +226,7 @@ public final class BranchShapePass implements Pass {
         if (method.name.startsWith("<") && !"<init>".equals(method.name)) {
             return SKIP_INELIGIBLE;
         }
-        // A bridge (or a synthetic final shim) forwards to another member; it has
-        // no branch shape of its own worth rewriting, and rewriting it is how a
-        // signature feels abusable to a tool.
+
         if ((method.access & Opcodes.ACC_BRIDGE) != 0) {
             return SKIP_BRIDGE;
         }
@@ -344,23 +268,6 @@ public final class BranchShapePass implements Pass {
         return new Random(value);
     }
 
-    // ---------------------------------------------------------------- negation
-
-    /**
-     * {@code IFxx t} becomes {@code IF!xx skip; GOTO t; skip:}.
-     *
-     * <p>Both successors are unchanged: {@code skip} sits immediately before the
-     * original fallthrough instruction, so the not-taken path executes exactly
-     * what it executed before, and the taken path is now a {@code GOTO} to the
-     * same label. The only thing that changes is which path is the fallthrough,
-     * which is what breaks the if/else nesting a decompiler recovers from
-     * physical order.</p>
-     *
-     * <p>A branch whose target <em>is</em> the next instruction is left alone
-     * ({@code t == next}): rewriting it would produce {@code IF!xx skip; GOTO
-     * skip; skip:}, an unconditional two-hop, and any later block-splitting pass
-     * would spin on it.</p>
-     */
     private static long negate(MethodNode method, Random random, int rate, Result result) {
         AbstractInsnNode[] snapshot = method.instructions.toArray();
         long count = 0L;
@@ -382,9 +289,7 @@ public final class BranchShapePass implements Pass {
                 continue;
             }
             if (targetsNext(jump, next)) {
-                // The branch already targets its own fallthrough: rewriting it would
-                // emit IF!xx skip; GOTO skip, an unconditional hop to the very next
-                // label. Counted, not guessed at.
+
                 result.sitesSkipped++;
                 continue;
             }
@@ -409,8 +314,6 @@ public final class BranchShapePass implements Pass {
         }
         return false;
     }
-
-    // ------------------------------------------------------- switch normaliser
 
     private static void normalizeSwitches(MethodNode method, Params params, Random random,
                                           Result result) {
@@ -484,16 +387,6 @@ public final class BranchShapePass implements Pass {
         return lookup.keys.size();
     }
 
-    /**
-     * {@code switch (k)} becomes {@code k -> local; local == c1 ? L1 : ... } and
-     * a final {@code GOTO default}.
-     *
-     * <p>The selector is on the operand stack and the switch consumes it, so it
-     * is stored into a fresh local and reloaded per comparison. Anything below
-     * the selector stays where it was and reaches every branch unchanged, which
-     * is why this works even for a switch emitted inside a larger expression
-     * frame.</p>
-     */
     private static boolean switchToIf(MethodNode method, AbstractInsnNode insn, Params params,
                                       Set<AbstractInsnNode> created) {
         int[] keys;
@@ -557,14 +450,6 @@ public final class BranchShapePass implements Pass {
         return true;
     }
 
-    /**
-     * {@code k1 -> L1; k2 -> L2; ... ; fallthrough} becomes a switch.
-     *
-     * <p>This is the shape {@code IF_ICMPEQ} chains have: every comparison jumps
-     * to its case body and the not-taken path checks the next key. The chain end
-     * is the default path, wrapped in a fresh label so the switch can jump to it
-     * instead of falling into it.</p>
-     */
     private static boolean adjacentChainToSwitch(MethodNode method, Step first, Params params,
                                                  Set<AbstractInsnNode> created,
                                                  Set<AbstractInsnNode> consumed,
@@ -631,27 +516,6 @@ public final class BranchShapePass implements Pass {
         return true;
     }
 
-    /**
-     * The shape javac emits for an if / else-if chain: each comparison jumps
-     * <em>over</em> its own body to the next comparison
-     * ({@code ILOAD v; push k; IF_ICMPNE next}), and the body in between ends in
-     * {@code goto}/{@code return}/{@code athrow}.
-     *
-     * <p>Merging is safe only under three structural facts, each of which is
-     * checked here rather than assumed:</p>
-     * <ul>
-     *   <li>no body falls through into the next check (otherwise the next check
-     *       would run after the body, which a switch cannot express);</li>
-     *   <li>no externally referenced label sits between a check's target and the
-     *       next check's load (removing the check would retarget that label onto
-     *       the following case body);</li>
-     *   <li>every intermediate check label is referenced exactly once, by the
-     *       previous check's branch.</li>
-     * </ul>
-     * <p>Together those also prove the stack depth is identical at every check,
-     * so the single selector load the switch needs cannot disagree with the
-     * frames the original checks produced.</p>
-     */
     private static boolean invertedChainToSwitch(MethodNode method, Step first, Params params,
                                                  Set<AbstractInsnNode> created,
                                                  Set<AbstractInsnNode> consumed,
@@ -739,11 +603,6 @@ public final class BranchShapePass implements Pass {
         return true;
     }
 
-    /**
-     * Builds the cheapest correct switch for a key set: a table when the keys
-     * span at most twice the case count (gaps shared the default label), a
-     * lookup table otherwise.
-     */
     private static AbstractInsnNode switchFor(int[] keys, LabelNode[] labels, LabelNode dflt,
                                               Params params, Set<AbstractInsnNode> created) {
         int count = keys.length;
@@ -755,8 +614,7 @@ public final class BranchShapePass implements Pass {
             min = Math.min(min, keys[i]);
             max = Math.max(max, keys[i]);
         }
-        // Keep the sort stable on duplicate keys (they are already rejected, but
-        // an unchanged order keeps the output deterministic either way).
+
         for (int i = 1; i < count; i++) {
             int key = sortedKeys[i];
             LabelNode label = sortedLabels[i];
@@ -787,8 +645,6 @@ public final class BranchShapePass implements Pass {
         created.add(result);
         return result;
     }
-
-    // ------------------------------------------------------------- structures
 
     private static final class Step {
         final VarInsnNode load;
@@ -919,12 +775,6 @@ public final class BranchShapePass implements Pass {
         return count == null ? 0 : count.intValue();
     }
 
-    /**
-     * Counts every label reference a rewrite could orphan: branch targets,
-     * switch targets and exception range boundaries. A label with a reference is
-     * a legal entry point and must keep meaning what it meant, which is why a
-     * chain that contains one is not merged.
-     */
     private static Map<LabelNode, Integer> labelReferences(MethodNode method) {
         Map<LabelNode, Integer> refs = new IdentityHashMap<LabelNode, Integer>();
         for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null;

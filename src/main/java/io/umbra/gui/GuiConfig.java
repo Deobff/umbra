@@ -10,19 +10,9 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Builds an {@link UmbraConfig} from the desktop GUI's controls and keeps the
- * GUI, YAML and CLI on the same option vocabulary.
- *
- * <p>The GUI owns a curated set of toggles; each toggle writes one
- * {@code key=value} entry into the advanced option map (see
- * {@link GuiSwitches}). This class adds conservative 3.0 defaults for options
- * the current build knows about, fills the typed configuration sections, and
- * resolves the mapping file location.</p>
- */
 public final class GuiConfig {
 
-    public static final String VERSION = "3.4.1";
+    public static final String VERSION = "3.4.2";
 
     private GuiConfig() {
     }
@@ -45,7 +35,7 @@ public final class GuiConfig {
         return suggested.toAbsolutePath().toString();
     }
 
-    public static UmbraConfig build(Path input, Path output, long seed,
+    public static UmbraConfig build(Path input, Path output,
                                     Map<String, String> options, Path mappingTarget)
             throws Exception {
         Map<String, String> opts = options == null
@@ -80,7 +70,6 @@ public final class GuiConfig {
         UmbraConfig.Builder b = new UmbraConfig.Builder()
                 .input(input)
                 .output(output)
-                .seed(seed)
                 .options(opts);
         b.preset("");
 

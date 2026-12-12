@@ -3,14 +3,6 @@ package io.umbra.core.config;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Effective option values of a preset, in the documented {@code key=value} form.
- *
- * <p>A front-end needs this because explicit {@code --set} values win over the
- * preset: when the UI sends its own defaults for every control, the preset is
- * silently neutralised. With this dump the UI can load the preset values into
- * its controls, so picking a preset really changes the result.</p>
- */
 public final class PresetValues {
 
     private PresetValues() {

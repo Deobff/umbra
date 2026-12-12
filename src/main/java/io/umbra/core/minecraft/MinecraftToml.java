@@ -5,16 +5,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Minimal TOML reader for Forge/NeoForge {@code mods.toml} metadata.
- *
- * <p>Supports what mod metadata actually contains: tables ({@code [table]}),
- * arrays of tables ({@code [[mods]]}), dotted table names, basic/literal
- * strings (single- and multi-line), integers/floats/booleans and arrays. It is
- * intentionally not a complete TOML implementation; malformed input raises
- * {@link IllegalArgumentException} and the caller falls back to a partial,
- * line-based extraction.</p>
- */
 final class MinecraftToml {
 
     private MinecraftToml() {

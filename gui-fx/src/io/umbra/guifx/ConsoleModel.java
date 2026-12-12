@@ -16,23 +16,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Everything the shell needs to know about the run: the control values, the
- * target paths and the engine command line derived from them.
- *
- * <p>The command line is the single output of this class: the preview pane, the
- * clipboard copy and the spawned process all come from {@link #command()}, so
- * what the user reads is exactly what runs. Explicit {@code --set} values win
- * over the preset in the engine, which is why a preset change first loads the
- * preset's effective values into the controls ({@link #presetValues(String)}
- * reads them from {@code --dump-preset}).</p>
- */
 final class ConsoleModel {
 
-    /** Switch states keyed by {@link GuiSwitches.Toggle#id}. */
     final Map<String, Boolean> toggles = new LinkedHashMap<String, Boolean>();
 
-    /** Spec values keyed by {@link GuiModeOptions.Spec#id}. */
     final Map<String, String> specs = new LinkedHashMap<String, String>();
 
     private final Map<String, Map<String, String>> presetCache =
@@ -42,14 +29,12 @@ final class ConsoleModel {
     String input = "";
     String output = "";
     String preset = GuiPresets.DEFAULT;
-    String seed = "";
     boolean verify = true;
 
     ConsoleModel() {
         seedDefaults();
     }
 
-    /** Loads the defaults published by the engine-side control model. */
     void seedDefaults() {
         for (GuiSwitches.Toggle toggle : GuiSwitches.allToggles()) {
             toggles.put(toggle.id, Boolean.valueOf(toggle.defaultOn));
@@ -61,7 +46,6 @@ final class ConsoleModel {
         }
     }
 
-    /** Spec keys win over switches that write the same engine option. */
     Set<String> specKeys() {
         Set<String> keys = new HashSet<String>();
         for (GuiModeOptions.Group group : GuiModeOptions.groups()) {
@@ -74,16 +58,12 @@ final class ConsoleModel {
         return keys;
     }
 
-    /** The exact command line the engine receives. */
     String command() {
         StringBuilder cmd = new StringBuilder("java -jar ").append(quote(jarPath));
         cmd.append(" -i ").append(quote(input.trim()));
         cmd.append(" -o ").append(quote(output.trim()));
         if (preset != null && !preset.isEmpty() && !"Custom".equalsIgnoreCase(preset)) {
             cmd.append(" --preset ").append(preset.toLowerCase(Locale.ROOT));
-        }
-        if (seed != null && !seed.trim().isEmpty()) {
-            cmd.append(" --seed ").append(seed.trim());
         }
         if (verify) {
             cmd.append(" --verify");
@@ -118,11 +98,6 @@ final class ConsoleModel {
         return cmd.toString();
     }
 
-    /**
-     * Everything after {@code -i input -o output}: the argument list the spawned
-     * process gets, parsed back out of the previewed command so the two can never
-     * disagree.
-     */
     List<String> engineArguments() {
         String full = command();
         String head = "java -jar " + quote(jarPath) + " -i " + quote(input.trim())
@@ -150,7 +125,6 @@ final class ConsoleModel {
         return args;
     }
 
-    /** Effective values of {@code preset}, cached; read from {@code --dump-preset}. */
     Map<String, String> presetValues(String presetName) {
         Map<String, String> cached = presetCache.get(presetName);
         if (cached != null) {
@@ -179,7 +153,6 @@ final class ConsoleModel {
         return values;
     }
 
-    /** Copies the preset's effective values into the controls. */
     void applyPresetValues(Map<String, String> values) {
         if (values == null || values.isEmpty()) {
             return;
@@ -208,7 +181,6 @@ final class ConsoleModel {
         }
     }
 
-    /** Maps a preset value onto a switch state, honouring its on/off values. */
     static Boolean toggleValue(GuiSwitches.Toggle toggle, String value) {
         if (value == null) {
             return null;

@@ -20,11 +20,6 @@ import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Lightweight class hierarchy over the input jar, user libraries and JDK
- * classes. It is used by the renamer (override/field resolution) and by the
- * frame-computing {@code ClassWriter}.
- */
 public final class Hierarchy {
 
     private final Map<String, ClassInfo> infos = new LinkedHashMap<String, ClassInfo>();

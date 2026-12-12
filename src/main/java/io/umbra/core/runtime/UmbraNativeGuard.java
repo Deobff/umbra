@@ -17,22 +17,6 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Runtime anti-debug / anti-Frida / anti-backfill guard.
- *
- * <p>This is a runtime template: it must stay a single top-level class with no
- * nested or anonymous classes, use only JDK APIs and is copied into the output
- * under a random name. {@code @@PLACEHOLDER@@} string constants are replaced by
- * the native guard pass.</p>
- *
- * <p>The class performs pure-Java checks (JDWP/debug/instrumentation JVM options,
- * agent environment variables, Frida environment markers, attach/JDWP threads
- * only when they really exist, Linux {@code /proc} checks) and, when a native
- * guard library was built, loads it, verifies its file hash and code prologues,
- * runs the native debugger/Frida checks and verifies a keyed token challenge.
- * It also verifies that the methods Umbra converted to native are still native
- * (native-method backfill detection).</p>
- */
 public final class UmbraNativeGuard {
 
     private static final boolean DEBUG = Boolean.getBoolean("umbra.debug");
@@ -671,6 +655,29 @@ public final class UmbraNativeGuard {
         }
         if (!isWindows()) {
             mask |= procChecks();
+        }
+        mask |= captureChecks();
+        return mask;
+    }
+
+    private static int captureChecks() {
+        int mask = 0;
+        try {
+            String[] properties = { "http.proxyHost", "https.proxyHost", "socksProxyHost",
+                    "javax.net.ssl.trustStore" };
+            for (int i = 0; i < properties.length; i++) {
+                String value = System.getProperty(properties[i]);
+                if (value != null && value.trim().length() > 0) {
+                    mask |= DETECT_AGENT;
+                }
+            }
+            javax.net.ssl.SSLContext context = javax.net.ssl.SSLContext.getDefault();
+            String factory = context.getSocketFactory().getClass().getName();
+            if (factory.indexOf("sun.security.ssl.") < 0) {
+                mask |= DETECT_AGENT;
+            }
+        } catch (Throwable ignored) {
+            mask |= DETECT_AGENT;
         }
         return mask;
     }

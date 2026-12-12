@@ -17,51 +17,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Class initialisation order (aidsfuscator {@code ClassInitOrderHandler} and
- * its {@code ClassInitOrderLoader}/{@code ClassInitOrderWriter} pair).
- *
- * <p>The donor loads an ordered pair list such as {@code [["A","B"], ...]} and
- * wires {@code B}'s initialiser to depend on {@code A}'s; its dispatcher then
- * crashes with a {@code NullPointerException} when the order is violated
- * ({@code StrictSaltDispatcherClassGenerator#retrieverOrder}). A pair list is an
- * input format, not the capability - the capability is "know the static
- * initialisation graph and act on it", so this pass derives the graph itself:</p>
- *
- * <ol>
- *   <li>walk every {@code <clinit>} (plus the same-class static methods it can
- *       reach, which is where {@code FieldInitializationPass} leaves helper
- *       code) and record {@code GETSTATIC}/{@code PUTSTATIC}/{@code INVOKESTATIC}
- *       references to other classes of the program ({@link StaticInitGraph});</li>
- *   <li>report strongly connected components - initialisation cycles, which the
- *       JVM resolves by "whichever thread wins", i.e. a real source of
- *       non-deterministic static state;</li>
- *   <li>order the condensation dependencies-first and publish it as
- *       {@code classInitOrder.order} plus one {@code classInitOrder.cycle} meta
- *       entry per run, and a {@code WARN} line per cycle.</li>
- * </ol>
- *
- * <p>Three actions decide what happens after the analysis, all of them opt-in:</p>
- *
- * <ul>
- *   <li>{@code report} (default) - analysis only, zero bytecode change;</li>
- *   <li>{@code reorderClinit} - permutes independent statement runs inside each
- *       initialiser so that references to earlier-initialised classes execute
- *       first, keeping every dependency inside a run ({@link ClinitEditor}
- *       documents the conservative independence rule: no field write, no local,
- *       no branch, no exception range, only pure constant constructors);</li>
- *   <li>{@code hoist} - moves constant static initialisers into
- *       {@code ConstantValue} attributes, which the VM applies during class
- *       preparation, so those {@code push; PUTSTATIC} pairs leave the
- *       initialiser entirely and can no longer participate in a cycle at
- *       run time.</li>
- * </ul>
- *
- * <p>Every body edit goes through {@link MethodGate}: copy, edit, verify, commit.
- * A rejected body keeps the original initialiser, and the hoisted
- * {@code ConstantValue} values are only written back once the edited body
- * verified, so a class can never keep a half-applied hoist.</p>
- */
 public final class ClassInitOrderPass implements Pass {
 
     private static final String OPTION_ENABLED = "classInitOrder.enabled";
@@ -75,7 +30,7 @@ public final class ClassInitOrderPass implements Pass {
 
     @Override
     public String name() {
-        return "class-init-order";
+        return "class-init-reordering";
     }
 
     @Override

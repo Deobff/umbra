@@ -4,13 +4,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Layout statistics produced by {@code Jars.write}.
- *
- * <p>The engine adds {@link #counts()} with {@code Stats.add} and
- * {@link #texts()} with {@code Stats.text} after writing, so every run reports
- * the archive layout it actually produced.</p>
- */
 public final class LayoutReport {
 
     private final JarLayout layout;

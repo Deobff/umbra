@@ -16,54 +16,13 @@ import org.objectweb.asm.tree.RecordComponentNode;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Removes {@code ACC_FINAL} from classes, methods and fields.
- *
- * <h3>Source and the gap being filled</h3>
- *
- * <p>the reference implementation ships two {@code the definalizer} transformers
- * ({@code transform/impl/misc/} and {@code transform/impl/string/}) that are
- * byte-for-byte the same file and whose body is an empty {@code InsnList} plus a
- * TODO ({@code docs/port/SPEC-skid.md} section 20.1): neither one ever clears a
- * flag, and neither is registered. What survives is their design note, which
- * this pass implements:</p>
- *
- * <blockquote>a {@code static final} primitive field that is a compile-time
- * constant never gets assigned in {@code <clinit>}, so drop the final flag, drop
- * the {@code ConstantValue} attribute and assign the value from
- * {@code <clinit>} instead.</blockquote>
- *
- * <p>That last part is not cosmetic. The JVM seeds a field from its
- * {@code ConstantValue} attribute before {@code <clinit>} runs; clearing the
- * attribute without emitting the store would silently turn every
- * {@code static final int LIMIT = 4096} into {@code 0}. So a field whose
- * constant is moved has exactly one of two outcomes: the migrated
- * {@code <clinit>} verifies and the value is emitted there, or nothing about
- * that class is touched at all.</p>
- *
- * <h3>What is deliberately left final</h3>
- *
- * <ul>
- *   <li>records and sealed classes (a record's components are its ABI; a sealed
- *       class's {@code PermittedSubclasses} attribute enumerates its children and
- *       a definalised hierarchy is not worth the risk) - whole class skipped;</li>
- *   <li>enum constants and anything else carrying {@code ACC_ENUM};</li>
- *   <li>interfaces and annotations (their fields are constants by definition);</li>
- *   <li>module descriptors, generated runtime helpers, frozen classes and
- *       anything a rule or {@code @Keep} protects.</li>
- * </ul>
- *
- * <p>The pass runs at order 39, before member shuffling, so the field order it
- * reads for the migrated {@code <clinit>} is still the declaration order and the
- * output stays byte-identical for a given seed.</p>
- */
 public final class DefinalizePass implements Pass {
 
     private static final String KEEP_DESC = "Lio/umbra/annotations/Keep;";
 
     @Override
     public String name() {
-        return "definalize";
+        return "final-modifier-removal";
     }
 
     @Override
@@ -104,8 +63,7 @@ public final class DefinalizePass implements Pass {
             }
             if ("module-info".equals(node.name) || node.name.endsWith("/module-info")
                     || (node.access & Opcodes.ACC_MODULE) != 0) {
-                // A module descriptor is the one class file whose access flags the
-                // engine itself rewrites; nothing here may touch it.
+
                 skippedModule++;
                 continue;
             }
@@ -180,9 +138,6 @@ public final class DefinalizePass implements Pass {
                 }
             }
 
-            // Stage the migrated <clinit> and prove it verifies before any flag is
-            // touched: a half-applied definalise would drop the ConstantValue and
-            // leave the field at its type default.
             MethodNode stagedClinit = null;
             MethodNode existingClinit = null;
             boolean brokenClinit = false;
@@ -194,8 +149,7 @@ public final class DefinalizePass implements Pass {
                     if ("()V".equals(method.desc)) {
                         existingClinit = method;
                     } else {
-                        // A <clinit> with any other descriptor is already malformed;
-                        // adding a second one would make the class unloadable.
+
                         brokenClinit = true;
                     }
                     break;
@@ -242,10 +196,7 @@ public final class DefinalizePass implements Pass {
                     if (existingClinit == null) {
                         node.methods.add(stagedClinit);
                     } else {
-                        // Same reason as everywhere else a gate-verified body is
-                        // installed: the verified copy's ASM Label objects belong to
-                        // the writer that verified them, so the final serialisation
-                        // gets a fresh copy instead.
+
                         MethodGate.commit(existingClinit, MethodGate.copy(stagedClinit));
                     }
                 }

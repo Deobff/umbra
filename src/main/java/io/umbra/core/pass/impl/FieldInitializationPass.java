@@ -14,16 +14,11 @@ import org.objectweb.asm.tree.MethodNode;
 
 import java.util.Iterator;
 
-/**
- * Moves {@code ConstantValue} initializers of static fields into
- * {@code <clinit>}. This prevents decompilers from displaying the original
- * constant directly on the field declaration.
- */
 public final class FieldInitializationPass implements Pass {
 
     @Override
     public String name() {
-        return "field-initialization";
+        return "field-init-normalization";
     }
 
     @Override

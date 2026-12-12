@@ -2,6 +2,7 @@ package io.umbra.core.pass.impl;
 
 import io.umbra.core.api.Pass;
 import io.umbra.core.api.PassContext;
+import io.umbra.core.pass.impl.LockSafety;
 import io.umbra.core.flow.MethodFlowAnalyzer;
 import io.umbra.core.pass.impl.flow.KeyRootMask;
 import io.umbra.core.pass.impl.flow.MethodGate;
@@ -42,37 +43,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Control-flow obfuscation: opaque predicates, inverted branches with junk
- * payloads, dead blocks and stack-neutral junk arithmetic.
- *
- * <p>Guards and opaque predicates are anchored on runtime values that no
- * single algebraic rewrite folds (W3/W4/W6):</p>
- * <ul>
- *   <li>per-class {@code int[]} tables are filled in {@code <clinit>} by an
- *       xorshift chain seeded from {@code System.nanoTime()}; guard fields and
- *       predicate operands are read out of the table, so a simplifier has to
- *       scalarise the table loop and carry {@code <clinit>} data flow into
- *       every method before the value becomes constant
- *       ({@link RuntimeTable});</li>
- *   <li>interval predicates compare a non-negative projection of a runtime value,
- *       so the branch direction is fixed at run time but never a one-line
- *       algebraic identity;</li>
- *   <li>differential branches route two genuinely equivalent junk paths through
- *       the parity of the one-time-program carrier, so a static tool sees no
- *       fixed truth value and two identical calls do not execute the same path.</li>
- * </ul>
- *
- * <p>Junk payloads never touch existing locals and keep the operand stack
- * balanced, so exception handler ranges and stack maps stay valid.</p>
- */
 public final class FlowObfuscationPass implements Pass {
 
     private static final String ANNOTATION = "Lio/umbra/annotations/FlowObfuscation;";
 
     @Override
     public String name() {
-        return "flow-obfuscation";
+        return "control-flow-obfuscation";
     }
 
     @Override
@@ -104,6 +81,7 @@ public final class FlowObfuscationPass implements Pass {
         int crossClassPredicates = 0;
         int differentialBranches = 0;
         int irreducibleEntries = 0;
+        int switchDispatchers = 0;
         int skipped = 0;
         int ineligible = 0;
         int reducedClasses = 0;
@@ -118,11 +96,7 @@ public final class FlowObfuscationPass implements Pass {
         KeyRootMask tableMask = KeyRootMask.create(context, true);
         String tableMode = tableMask == null ? "static" : "native";
         String level = context.config().flow().level().toLowerCase(java.util.Locale.ROOT);
-        // "light" used to fall through every real transform: it produced one
-        // entry guard and a handful of junk instructions per method and nothing
-        // else, so the default preset shipped with almost no flow protection.
-        // Light now runs the real pipeline with a smaller anchor budget instead
-        // of skipping it.
+
         boolean normal = "light".equals(level) || "normal".equals(level)
                 || "aggressive".equals(level);
         boolean aggressive = "aggressive".equals(level)
@@ -229,6 +203,7 @@ public final class FlowObfuscationPass implements Pass {
             int classCross = 0;
             int classDifferential = 0;
             int classIrreducible = 0;
+            int classSwitchDispatchers = 0;
             int classAnalyzerMethods = 0;
             int classAnalyzerLoops = 0;
             int classAnalyzerSites = 0;
@@ -275,6 +250,7 @@ public final class FlowObfuscationPass implements Pass {
                             classCross += result.crossClassPredicates;
                             classDifferential += result.differentialBranches;
                             classIrreducible += result.irreducible;
+                            classSwitchDispatchers += result.switchDispatchers;
                             if (result.analyzerSites > 0) {
                                 classAnalyzerMethods++;
                                 classAnalyzerSites += result.analyzerSites;
@@ -349,6 +325,7 @@ public final class FlowObfuscationPass implements Pass {
                     tablePredicates += classTable;
                     differentialBranches += classDifferential;
                     irreducibleEntries += classIrreducible;
+                    switchDispatchers += classSwitchDispatchers;
                     analyzerMethods += classAnalyzerMethods;
                     analyzerLoops += classAnalyzerLoops;
                     analyzerSites += classAnalyzerSites;
@@ -437,6 +414,7 @@ public final class FlowObfuscationPass implements Pass {
         context.stats().add("flow.entryShuffles", entryShuffles);
         context.stats().add("flow.crossClassPredicates", crossClassPredicates);
         context.stats().add("flow.differentialBranches", differentialBranches);
+        context.stats().add("flow.switchDispatchers", switchDispatchers);
 
         context.stats().add("flow.irreducibleEntries", irreducibleEntries);
 
@@ -502,11 +480,11 @@ public final class FlowObfuscationPass implements Pass {
                         + "(%d interval, %d table, %d differential), %d branches inverted, "
                         + "%d dead blocks, %d junk blocks, %d transposed blocks (%d rescheduled), "
                         + "%d bogus exception ranges, %d irreducible entries, "
-                        + "%d runtime tables / %d masked constants (table=%s) "
+                        + "%d switch dispatchers, %d runtime tables / %d masked constants (table=%s) "
                         + "(%d verification skips, %d classes kept conservative)",
                 level, methods, classes, predicates, intervalPredicates, tablePredicates,
                 differentialBranches, branches, deadBlocks, junkBlocks, transposed, reordered,
-                bogusRanges, irreducibleEntries, runtimeTables, maskedConstants, tableMode, skipped,
+                bogusRanges, irreducibleEntries, switchDispatchers, runtimeTables, maskedConstants, tableMode, skipped,
                 reducedClasses);
     }
 
@@ -594,6 +572,7 @@ public final class FlowObfuscationPass implements Pass {
     }
 
     private static boolean eligible(PassContext context, MethodNode method, int maxInstructions) {
+        if (LockSafety.skip(context, method)) return false;
         if ((method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
             return false;
         }
@@ -677,6 +656,13 @@ public final class FlowObfuscationPass implements Pass {
             result.predicates++;
             emitOpaqueTrue(context, prelude, plan, carrier, true, result, mbaSlotX, mbaSlotY);
             result.predicates++;
+        }
+        if (carrier >= 0 && normal && context.config().optionBool("flow.switchDispatch", aggressive)) {
+            InsnList dispatch = switchDispatch(context, carrier, 2 + context.random().nextInt(4));
+            prelude.add(dispatch);
+            result.switchDispatchers++;
+            result.predicates++;
+            spent += dispatch.size();
         }
         method.instructions.insert(prelude);
 
@@ -801,6 +787,26 @@ public final class FlowObfuscationPass implements Pass {
             result.bogusRanges += addBogusRanges(context, method, aggressive);
         }
         return result;
+    }
+
+    private static InsnList switchDispatch(PassContext context, int carrier, int cases) {
+        LabelNode real = new LabelNode();
+        LabelNode[] labels = new LabelNode[cases];
+        for (int i = 0; i < cases; i++) {
+            labels[i] = new LabelNode();
+        }
+        InsnList out = new InsnList();
+        out.add(new VarInsnNode(Opcodes.ILOAD, carrier));
+        AsmUtil.pushInt(out, 0);
+        out.add(new InsnNode(Opcodes.IAND));
+        out.add(new TableSwitchInsnNode(0, cases - 1, real, labels));
+        for (int i = 0; i < cases; i++) {
+            out.add(labels[i]);
+            out.add(junk(context, true));
+            out.add(new JumpInsnNode(Opcodes.GOTO, real));
+        }
+        out.add(real);
+        return out;
     }
 
     private static void emitCarrierInit(PassContext context, InsnList out, int carrier, String otpClass) {
@@ -1926,7 +1932,7 @@ public final class FlowObfuscationPass implements Pass {
         int counter = 0;
         String candidate;
         do {
-            candidate = "z$f" + Integer.toHexString(counter++);
+            candidate = "u$f" + Integer.toHexString(counter++);
         } while (names.contains(candidate));
         return candidate;
     }
@@ -2267,10 +2273,10 @@ public final class FlowObfuscationPass implements Pass {
             for (MethodNode method : holder.methods) {
                 names.add(method.name);
             }
-            this.fieldName = uniqueName(names, "z$g", 0);
-            this.getterName = uniqueName(names, "z$g", 1);
-            this.setterName = uniqueName(names, "z$g", 2);
-            this.negatedGetterName = uniqueName(names, "z$g", 3);
+            this.fieldName = uniqueName(names, "u$g", 0);
+            this.getterName = uniqueName(names, "u$g", 1);
+            this.setterName = uniqueName(names, "u$g", 2);
+            this.negatedGetterName = uniqueName(names, "u$g", 3);
         }
     }
 
@@ -2493,7 +2499,7 @@ public final class FlowObfuscationPass implements Pass {
         }
 
         private static String fieldName(int id) {
-            return "z$x" + Integer.toHexString(id);
+            return "u$x" + Integer.toHexString(id);
         }
     }
 
@@ -2530,6 +2536,7 @@ public final class FlowObfuscationPass implements Pass {
         int crossClassPredicates;
         int differentialBranches;
         int irreducible;
+        int switchDispatchers;
         int analyzerSites;
         int analyzerLoops;
         int maxStack;

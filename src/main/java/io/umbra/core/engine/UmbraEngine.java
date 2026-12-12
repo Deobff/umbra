@@ -9,10 +9,6 @@ import io.umbra.core.compat.JarLayout;
 import io.umbra.core.compat.LayoutReport;
 import io.umbra.core.config.UmbraConfig;
 import io.umbra.core.enterprise.AuditReport;
-import io.umbra.core.enterprise.LicenseException;
-import io.umbra.core.enterprise.LicenseInfo;
-import io.umbra.core.enterprise.LicenseOnlineValidator;
-import io.umbra.core.enterprise.LicenseValidator;
 import io.umbra.core.enterprise.RiskReport;
 import io.umbra.core.model.ClassPool;
 import io.umbra.core.model.Hierarchy;
@@ -21,21 +17,23 @@ import io.umbra.core.minecraft.MinecraftProfile;
 import io.umbra.core.pass.impl.AntiLlmPass;
 import io.umbra.core.pass.impl.BodyOptimizePass;
 import io.umbra.core.pass.impl.BranchShapePass;
+import io.umbra.core.pass.impl.ClassHashGuardPass;
 import io.umbra.core.pass.impl.ClassInitOrderPass;
 import io.umbra.core.pass.impl.DefinalizePass;
 import io.umbra.core.pass.impl.FlowIntsPass;
+import io.umbra.core.pass.impl.GroupOpaquePredicatePass;
 import io.umbra.core.pass.impl.NumberHashPass;
 import io.umbra.core.pass.impl.OpaquePass;
 import io.umbra.core.pass.impl.polystring.PolyStringPass;
 import io.umbra.core.pass.impl.SaltPass;
 import io.umbra.core.pass.impl.NativeLoaderDigestPass;
-import io.umbra.core.pass.impl.AuthGatePass;
 import io.umbra.core.pass.impl.ClassEncryptionPass;
 import io.umbra.core.pass.impl.ControlFlowFlatteningPass;
 import io.umbra.core.pass.impl.AntiDebugPass;
 import io.umbra.core.pass.impl.DecompilerNoisePass;
 import io.umbra.core.pass.impl.DebugInfoPass;
 import io.umbra.core.pass.impl.ExceptionObfuscationPass;
+import io.umbra.core.pass.impl.ExceptionSupertypePass;
 import io.umbra.core.pass.impl.FieldInitializationPass;
 import io.umbra.core.pass.impl.FlowObfuscationPass;
 import io.umbra.core.pass.impl.IntegrityPass;
@@ -45,21 +43,29 @@ import io.umbra.core.pass.impl.JunkMemberPass;
 import io.umbra.core.pass.impl.KeyRootPublishPass;
 import io.umbra.core.pass.impl.MbaPass;
 import io.umbra.core.pass.impl.MemberShufflePass;
+import io.umbra.core.pass.impl.MethodChunkSplitPass;
 import io.umbra.core.pass.impl.MemberTrimPass;
 import io.umbra.core.pass.impl.NativeCodePass;
 import io.umbra.core.pass.impl.NativeGuardPass;
 import io.umbra.core.pass.impl.NocturnePass;
+import io.umbra.core.pass.impl.ParameterKeyChainPass;
 import io.umbra.core.pass.impl.ParameterObfuscationPass;
 import io.umbra.core.pass.impl.ReferenceObfuscationPass;
 import io.umbra.core.pass.impl.ReflectionAnalysisPass;
 import io.umbra.core.pass.impl.ReflectionGatePass;
+import io.umbra.core.pass.impl.ReflectionNameHashPass;
 import io.umbra.core.pass.impl.RenamePass;
 import io.umbra.core.pass.impl.ResourcePathObfuscationPass;
+import io.umbra.core.pass.impl.ReturnTypeOverloadPass;
 import io.umbra.core.pass.impl.ResourceRewritePass;
 import io.umbra.core.pass.impl.StringEncryptionPass;
+import io.umbra.core.pass.impl.TemplateHardeningPass;
 import io.umbra.core.pass.impl.TypeConfusionPass;
 import io.umbra.core.pass.impl.VirtualizationPass;
 import io.umbra.core.pass.impl.WatermarkPass;
+import io.umbra.core.pass.impl.VisualObfuscationPass;
+import io.umbra.core.pass.impl.RegisterVmPass;
+import io.umbra.core.jni.NativeCompiler;
 import io.umbra.core.rules.DefaultRuleSet;
 import io.umbra.core.rules.RuleSet;
 import io.umbra.core.runtime.DefaultRuntimeSupport;
@@ -67,6 +73,7 @@ import io.umbra.core.util.AsmUtil;
 import io.umbra.core.util.DomainTags;
 import io.umbra.core.util.FailureReport;
 import io.umbra.core.util.Jars;
+import io.umbra.core.util.NameGenerator;
 import io.umbra.core.util.Log;
 import org.objectweb.asm.tree.ClassNode;
 
@@ -84,8 +91,8 @@ import java.util.Random;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import io.umbra.core.util.RuntimeNames;
+import io.umbra.core.util.UnicodeAlphabets;
 
-/** Orchestrates loading, transforming and writing a program. */
 public final class UmbraEngine {
 
     private final Log log;
@@ -112,10 +119,9 @@ public final class UmbraEngine {
         FailureReport.reset();
         FailureReport.fact("input", String.valueOf(config.input()));
         FailureReport.fact("output", String.valueOf(config.output()));
-        FailureReport.fact("seed", Long.toString(config.seed()));
         FailureReport.fact("preset", String.valueOf(config.preset()));
-        // The previous output must survive a failed run: it is the last artifact the
-        // user has, and deleting it on a transient failure loses their build.
+        requireNativeToolchain(config, log);
+
         boolean outputExistedBefore = config.output() != null && Files.exists(config.output());
 
         FailureReport.phase("loading input");
@@ -197,7 +203,7 @@ public final class UmbraEngine {
         }
 
         if (config.optionBool("nocturne.enabled", false)) {
-            boolean compatible = config.optionBool("nocturne.compatible", false)
+            boolean compatible = config.optionBool("nocturne.compatible", true)
                     || !config.optionBool("nocturne.exclusive", true);
             if (compatible) {
                 log.info("nocturne: compatible mode - classic body passes run first "
@@ -227,7 +233,6 @@ public final class UmbraEngine {
                     + (layout.moduleInfo() ? "+module-info" : ""));
         }
         RiskReport risk = RiskReport.scan(pool, hierarchy);
-        LicenseInfo license = validateLicense(config, log, stats);
 
         Map<String, String> inputHashes = new LinkedHashMap<String, String>();
         for (Map.Entry<String, ClassNode> entry : pool.classes().entrySet()) {
@@ -237,20 +242,6 @@ public final class UmbraEngine {
             }
         }
         IncrementalCache.Plan incremental = IncrementalCache.load(config, inputHashes, log);
-
-        if (config.dryRun()) {
-            stats.add("duration.ms", System.currentTimeMillis() - start);
-            Path html = reportPath(config, config.report().htmlFile());
-            Path json = reportPath(config, config.report().jsonFile());
-            EngineResult result = new EngineResult(config.output(), pool.classes().size(), pool.resources().size(),
-                    System.currentTimeMillis() - start, true, new LinkedHashMap<String, Long>(),
-                    stats, risk, license, html, json);
-            if (reportEnabled(config)) {
-                AuditReport.write(html, json, config, result, stats, risk, license);
-            }
-            listener.onProgress(100, "Dry run complete");
-            return result;
-        }
 
         DefaultRuleSet rules = new DefaultRuleSet(config.keep(), config.softKeep(),
                 config.keepPublicApi(), config.softKeepPublicApi());
@@ -263,10 +254,7 @@ public final class UmbraEngine {
             rules.addBodySkipGlob("org.eclipse.jdt.internal.jarinjarloader.**");
             log.info("layout: Eclipse loader kept verbatim (names and bodies)");
             if (config.optionBool("integrity.enabled", false)) {
-                // The integrity seal verifies the root archive from a launcher that owns
-                // the manifest entry point. Here the entry point is the frozen Rsrc loader,
-                // which starts the nested libraries before any keyed guard can run, so the
-                // injected check fails at boot with "Integrity key root is unavailable".
+
                 config = config.toBuilder()
                         .option("integrity.enabled", "false")
                         .build();
@@ -278,15 +266,15 @@ public final class UmbraEngine {
             }
             if (config.optionBool("classEncryption.enabled", false)
                     && !config.optionBool("layout.forceEntryProtection", false)) {
-                // The JarRsrcLoader boots the nested libraries before a single root class
-                // runs, so it can never decrypt an encrypted archive. Detect it here, next
-                // to the loader keep rules, instead of letting the encryption pass refuse
-                // the whole run at 85 percent; every other transform still applies.
+
+                if (!config.optionBool("classEncryption.allowSkip", false)) {
+                    throw new IllegalStateException("layout: class encryption cannot seal an Eclipse "
+                            + "runnable jar (Rsrc-Main-Class); refusing to produce an unsealed "
+                            + "archive (set classEncryption.allowSkip=true to accept this downgrade)");
+                }
                 config = config.toBuilder()
                         .option("classEncryption.enabled", "false")
-                        // The native-root binding and the string key tier live in the class
-                        // layer that just went away; accept the documented fallback tier
-                        // explicitly instead of letting string encryption refuse the run.
+
                         .option("classEncryption.nativeKey.fallback", "true")
                         .option("layout.classEncryptionSkipped", "true")
                         .option("layout.classEncryptionSkipReason", "eclipse-runnable-jar")
@@ -297,8 +285,8 @@ public final class UmbraEngine {
                         + "loads the nested libraries before any root class can run; class "
                         + "encryption is OFF and the string key tier falls back to the documented "
                         + "seed tier for this archive while renaming, flow, string encryption and "
-                        + "the native guard still run (set layout.forceEntryProtection=true to "
-                        + "attempt sealing anyway)");
+                        + "the native guard still run (classEncryption.allowSkip=true was set "
+                        + "explicitly)");
             }
         }
         for (String rule : minecraft.softKeepRules()) {
@@ -308,6 +296,10 @@ public final class UmbraEngine {
             rules.addBodySkipGlob(glob);
         }
 
+        boolean chineseNames = "true".equalsIgnoreCase(
+                String.valueOf(config.option("renamer.chinese", "false")).trim());
+        if (chineseNames) NameGenerator.setDefaultAlphabet(UnicodeAlphabets.CHINESE);
+        else NameGenerator.resetDefaultAlphabet();
         DomainTags.install(config.seed());
         RuntimeSupport runtime = new DefaultRuntimeSupport();
         MappingSet mappings = new MappingSet();
@@ -344,8 +336,7 @@ public final class UmbraEngine {
             try {
                 pass.run(context);
             } catch (RuntimeException | Error failure) {
-                // Name the pass before the failure leaves the engine: "Umbra failed:
-                // null" with no stage is what made the console report useless.
+
                 log.error("Pass %s (%s) failed after %d ms: %s", pass.name(),
                         pass.getClass().getSimpleName(), System.currentTimeMillis() - passStart,
                         FailureReport.causeLine(failure));
@@ -425,10 +416,10 @@ public final class UmbraEngine {
         Path html = reportPath(config, config.report().htmlFile());
         Path json = reportPath(config, config.report().jsonFile());
         EngineResult result = new EngineResult(config.output(), pool.classes().size(), pool.resources().size(),
-                System.currentTimeMillis() - start, false, timings, stats, risk, license, html, json);
+                System.currentTimeMillis() - start, timings, stats, risk, html, json);
         if (reportEnabled(config)) {
             try {
-                AuditReport.write(html, json, config, result, stats, risk, license);
+                AuditReport.write(html, json, config, result, stats, risk);
                 log.info("Audit report written (%s, %s)", html, json);
             } catch (Exception reportFailure) {
                 log.warn("audit report could not be written: %s", reportFailure.getMessage());
@@ -454,11 +445,28 @@ public final class UmbraEngine {
         return result;
     }
 
-    /**
-     * Warns when the input is large next to the heap. An archive this size can
-     * exhaust a default heap, and then the same command fails on one machine and
-     * succeeds on another - the classic "it only fails sometimes" report.
-     */
+    private static void requireNativeToolchain(UmbraConfig config, Log log) {
+        boolean nativeCode = config.optionBool("native.enabled", false);
+        int level = config.optionBool("antiDebug.enabled", false) && config.optionInt("antiDebug.level", 0) == 0
+                ? 2 : Math.max(0, config.optionInt("antiDebug.level", 0));
+        boolean nativeGuard = level > 0 && config.optionBool("antiDebug.nativeGuard", true);
+        boolean nativeKey = config.optionBool("classEncryption.enabled", false)
+                && config.optionBool("classEncryption.nativeKey", true)
+                && !config.optionBool("classEncryption.nativeKey.fallback", false);
+        if (!nativeCode && !nativeGuard && !nativeKey) {
+            return;
+        }
+        String compiler = NativeCompiler.resolve(config.option("native.compiler", ""), log);
+        if (compiler == null) {
+            throw new IllegalStateException("native protection is enabled but no C toolchain was found: "
+                    + "install zig (https://ziglang.org/download) and put zig.exe on PATH, or point "
+                    + "native.compiler at it. For a Java-only build set native.enabled=false, "
+                    + "antiDebug.nativeGuard=false and classEncryption.nativeKey.fallback=true");
+        }
+        log.info("native toolchain: %s%s", compiler,
+                NativeCompiler.isZig(compiler) ? " (zig cc)" : "");
+    }
+
     private void warnIfHeapIsTight(UmbraConfig config) {
         try {
             Path input = config.input();
@@ -480,11 +488,6 @@ public final class UmbraEngine {
         }
     }
 
-    /**
-     * Removes a half-written output after a failure, but never a jar that was
-     * already there before this run started: a transient failure must not delete
-     * the last artifact the user has.
-     */
     private static void discardNewOutput(UmbraConfig config, boolean existedBefore) {
         if (existedBefore) {
             return;
@@ -494,8 +497,7 @@ public final class UmbraEngine {
             if (output != null) {
                 java.nio.file.Files.deleteIfExists(output);
             }
-            // The writers clean their own temporary sibling up in a finally block;
-            // only a killed JVM can leave one behind, so nothing else to do here.
+
         } catch (Throwable ignored) {
 
         }
@@ -507,42 +509,44 @@ public final class UmbraEngine {
         passes.add(new KeyRootPublishPass());
         passes.add(new ReflectionAnalysisPass());
         passes.add(new MemberTrimPass());
-        // Ported layers: the reference implementation's object definalizer, the reference implementation's class
-        // initialisation order and salt system. They only run when their own
-        // option is set, so a default build keeps its historical byte stream.
+
         passes.add(new DefinalizePass());
         passes.add(new ClassInitOrderPass());
         passes.add(new SaltPass());
         passes.add(new FieldInitializationPass());
         passes.add(new DebugInfoPass());
+        passes.add(new VisualObfuscationPass());
+        passes.add(new ReturnTypeOverloadPass());
         passes.add(new MemberShufflePass());
         passes.add(new InvokeWrapperPass());
+        passes.add(new ParameterKeyChainPass());
         passes.add(new ParameterObfuscationPass());
         passes.add(new RenamePass());
         passes.add(new AntiLlmPass());
         passes.add(new TypeConfusionPass());
+        passes.add(new RegisterVmPass());
+        passes.add(new MethodChunkSplitPass());
         passes.add(new VirtualizationPass());
         passes.add(new ResourcePathObfuscationPass());
         passes.add(new ReferenceObfuscationPass());
-        // Per-class polymorphic decoders run one step before the classic string
-        // engine: they consume the sites they select and leave the rest untouched.
+
         passes.add(new PolyStringPass());
         passes.add(new StringEncryptionPass());
         passes.add(new NumberHashPass());
         passes.add(new IntegerEncryptionPass());
         passes.add(new FlowObfuscationPass());
+        passes.add(new GroupOpaquePredicatePass());
         passes.add(new ControlFlowFlatteningPass());
         passes.add(new ExceptionObfuscationPass());
+        passes.add(new ExceptionSupertypePass());
         passes.add(new JunkMemberPass());
         passes.add(new BodyOptimizePass());
         passes.add(new WatermarkPass());
         passes.add(new AntiDebugPass());
-        passes.add(new AuthGatePass());
+        passes.add(new ReflectionNameHashPass());
         passes.add(new ReflectionGatePass());
         passes.add(new MbaPass());
-        // Seed-chain opaque predicates and branch-shape rewrites sit between MBA and
-        // the flattening layer; flow ints run after flow itself so they see the
-        // final block structure.
+
         passes.add(new OpaquePass());
         passes.add(new BranchShapePass());
         passes.add(new FlowIntsPass());
@@ -552,8 +556,10 @@ public final class UmbraEngine {
         passes.add(new NativeCodePass());
 
         passes.add(new NativeLoaderDigestPass());
+        passes.add(new ClassHashGuardPass());
         passes.add(new IntegrityPass());
         passes.add(new ClassEncryptionPass());
+        passes.add(new TemplateHardeningPass());
         passes.add(new ResourceRewritePass());
         return passes;
     }
@@ -601,61 +607,6 @@ public final class UmbraEngine {
             out.append(value);
         }
         return out.toString();
-    }
-
-    private static LicenseInfo validateLicense(UmbraConfig config, Log log, Stats stats) {
-        UmbraConfig.LicenseOptions options = config.license();
-        if (options.file().trim().isEmpty()) {
-            if (options.require()) {
-                throw new LicenseException("Enterprise license required but license.file is empty");
-            }
-            return null;
-        }
-        Path licensePath = resolveRelative(config, options.file());
-        Path keyPath = options.publicKey().trim().isEmpty()
-                ? null : resolveRelative(config, options.publicKey());
-        LicenseInfo license;
-        try {
-            license = LicenseValidator.validate(licensePath, keyPath);
-        } catch (IOException e) {
-            throw new LicenseException("Unable to read license: " + e.getMessage(), e);
-        }
-        if (!license.isValid()) {
-            if (options.require()) {
-                throw new LicenseException("License invalid: " + license.error());
-            }
-            log.warn("License problem: %s", license.error());
-            return license;
-        }
-        for (String feature : options.requiredFeatures()) {
-            if (!license.hasFeature(feature)) {
-                if (options.require()) {
-                    throw new LicenseException("License does not include required feature: " + feature);
-                }
-                log.warn("License does not include feature: %s", feature);
-            }
-        }
-        if (!options.server().trim().isEmpty()) {
-            long started = System.currentTimeMillis();
-            LicenseOnlineValidator.Result online;
-            try {
-                online = LicenseOnlineValidator.check(licensePath, options.server());
-            } catch (IOException e) {
-                online = new LicenseOnlineValidator.Result(false, e.getMessage());
-            }
-            stats.add("license.online.ms", System.currentTimeMillis() - started);
-            stats.add("license.online.valid", online.isValid() ? 1 : 0);
-            if (!online.isValid()) {
-                if (options.require()) {
-                    throw new LicenseException("Online license validation failed: " + online.reason());
-                }
-                log.warn("Online license validation failed: %s", online.reason());
-            } else {
-                log.info("Online license check: OK (%s)", options.server());
-            }
-        }
-        log.info("License: %s", license);
-        return license;
     }
 
     private static Path resolveRelative(UmbraConfig config, String value) {

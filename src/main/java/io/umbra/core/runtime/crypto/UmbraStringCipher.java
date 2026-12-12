@@ -6,68 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Strong string decryptor template injected into protected programs.
- *
- * <p>Call sites pass the Base64 payload split into one or more parts, an
- * optional 256-bit per-class key (Base64) or a 64-bit per-site seed, the
- * per-class call-site index and a per-site engine code. Key and nonce are
- * derived with SHA-256 from those values (see {@link UmbraCrypto}); the payload
- * is then decrypted with the selected stream cipher:</p>
- *
- * <ul>
- *   <li>{@link #XOR} - fast xorshift64 stream (weak, opt-in);</li>
- *   <li>{@link #CHACHA20} - RFC 8439 ChaCha20 (default);</li>
- *   <li>{@link #AES_CTR} - AES-256-CTR through {@code javax.crypto};</li>
- *   <li>{@link #RC4} - RC4 with a full 256-bit derived key;</li>
- *   <li>{@link #SPECK} - Speck64/128 in counter mode (32-bit words, pure
- *       Java, no provider dependency).</li>
- * </ul>
- *
- * <p>The engine primitive {@link #transform(int, byte[], byte[], byte[], long)}
- * is symmetric (all engines are stream ciphers), so the same method both
- * encrypts at build time and decrypts at run time: there is exactly one
- * implementation of each engine in the code base, which removes the
- * build/runtime drift risk that duplicated templates normally have. The pass
- * calls it directly; the injected copy calls it too.</p>
- *
- * <p>The {@code e} overloads memoize the decrypted value per call site; the
- * {@code d} overloads always decrypt. Values are interned so string identity
- * semantics of the original constants are preserved.</p>
- *
- * <p>Payload layout v3 also has a dual-engine form: one call site carries the
- * same value encrypted twice, first half of the {@code parts} array with
- * {@code engineA}, second half with {@code engineB}, and a {@code selector}
- * argument picks the half to decrypt ({@code selector & 1}). The injected call
- * site passes the one-time state's {@code carrier()}, whose low bit strictly
- * alternates, so two consecutive calls at the same site provably take different
- * decryption paths; the build-time pass guarantees both halves have the same
- * number of parts and that the array length is even, and the runtime rejects
- * anything else instead of guessing a boundary. Each half is keyed with its own
- * domain-separated site index (see {@link #dualSiteId(int, int)}), so the two
- * ciphertexts never share a keystream.</p>
- *
- * <p>Two hardening flags are substituted at injection time through
- * {@code @@FLAGS@@}: bit 0 enables decrypt-and-wipe (every intermediate byte /
- * char buffer is zeroed before returning), bit 1 enables stack-trace hiding
- * (a decryption failure is replaced by a sanitized exception with an empty
- * stack trace, so the helper's class, method and internal values never leak
- * into a report), bit 2 enables the opt-in plaintext memoization cache. With
- * bit 2 clear (the 3.2 default) the class does not even allocate the map.</p>
- *
- * <p>Payload format v3 mixes a build-time artifact salt into the class-key and
- * per-site seed derivations below, so the historical fixed domain words are no
- * longer a universal key schedule: the same input protected by two builds with
- * different seeds produces unrelated key material. The salt is a build-time
- * input only - the runtime receives it folded into the per-class key and the
- * per-site seed, so this class no longer stores it. Up to 3.4.0 it sat here as
- * a {@code @@SALT@@} string constant, which meant the salt that keys the whole
- * string layer was one readable constant-pool entry away from the payload.</p>
- *
- * <p>Runtime template: no nested/anonymous classes and no references to other
- * Umbra classes (the {@link UmbraCrypto} reference is remapped by
- * {@code CryptoSupport} at injection time).</p>
- */
 public final class UmbraStringCipher {
 
     public static final int XOR = 0;
@@ -147,11 +85,6 @@ public final class UmbraStringCipher {
                 classKeyBase64 != null && classKeyBase64.length() > 0, false, -1);
     }
 
-    // Domain separators are 4-byte words owned by UmbraCrypto (D_*); they used to
-    // be self-describing ASCII labels that the build rewrote into random hex and
-    // that still ended up readable in this class's constant pool. See
-    // UmbraCrypto.D_* for the numbering contract.
-
     public static byte[] classKeyV2(long salt, long buildSeed, String className) {
         return UmbraCrypto.sha256(UmbraCrypto.concat(
                 UmbraCrypto.domain(UmbraCrypto.K9),
@@ -186,11 +119,6 @@ public final class UmbraStringCipher {
                 UmbraCrypto.le64(salt), classKey, UmbraCrypto.le32(siteId))), 12);
     }
 
-    // The artifact salt is no longer a parameter here. It reaches this layer
-    // through the values that already carry it: siteSeed comes from siteSeedV2()
-    // (which mixes the salt) and classKey from classKeyV4() (same). Keeping it as
-    // a third copy meant the injected decryptor had to store the salt in its own
-    // constant pool, where it was readable - a build-time-only parameter now.
     public static byte[] siteKeyV4(byte[] root, long siteSeed, int siteId, byte[] payloadSalt) {
         return UmbraCrypto.sha256(rooted(root, UmbraCrypto.K11,
                 UmbraCrypto.le64(siteSeed), UmbraCrypto.le32(siteId), payloadSalt));
@@ -408,13 +336,13 @@ public final class UmbraStringCipher {
 
     private static String internUtf8(byte[] plain) {
         if (!WIPE) {
-            return UmbraCrypto.fromUtf8(plain).intern();
+            return UmbraCrypto.fromUtf8(plain);
         }
         CharBuffer decoded = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(plain));
         char[] chars = new char[decoded.remaining()];
         decoded.get(chars);
         try {
-            return new String(chars).intern();
+            return new String(chars);
         } finally {
             Arrays.fill(chars, '\0');
         }

@@ -22,29 +22,6 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
-/**
- * Plaintext bootstrap loader for a fully encrypted archive (index format v3).
- *
- * <p>Runtime template: no nested/anonymous classes and no direct references to
- * other Umbra classes except {@link UmbraCrypto} (dependencies are plaintext
- * infrastructure classes whose names are remapped at injection time). This class
- * plus the crypto/URL-connection helpers are the only plaintext class files in
- * the protected JAR; the loader becomes {@code Main-Class}.</p>
- *
- * <p>At startup it opens its own archive, rebuilds the sample-bound master key
- * from the embedded random {@code siteSeed}, the ZIP comment and the archive
- * entry count, decrypts and authenticates the sealed index, verifies its own
- * bytes with a keyed digest, then decrypts class payloads on demand (per-entry
- * nonce mixed into the KDF) with keyed-digest verification. Failures are silent:
- * exceptions carry no message/stack unless {@code -Dumbra.debug=true}.</p>
- *
- * <p>Index v3 layout: magic, version, flags, integrity level, master-binding
- * byte, plaintext-class names, entry class/method, keyed loader digest, class
- * entries (name, payload entry, keyed digest) and resource entries (name, payload
- * entry, keyed digest, plaintext size). Integrity levels: 2 = per-class/resource
- * keyed digest on access + sampled watchdog, 3 = eager full verification plus
- * periodic full re-verification.</p>
- */
 public final class UmbraClassLoader extends ClassLoader {
 
     private static final String INDEX_ENTRY = "@@INDEX@@";
@@ -202,8 +179,12 @@ public final class UmbraClassLoader extends ClassLoader {
 
     public UmbraClassLoader() throws Exception {
         super(UmbraClassLoader.class.getClassLoader());
+        requireEntryCaller();
+        requireStandardLauncher();
         this.location = locateOwnArchive();
+        UmbraCrypto.installArchive(location);
         File file = new File(location.toURI());
+        System.setProperty("umbra.archive.path", file.getAbsolutePath());
         if (!file.isFile()) {
             throw new IllegalStateException("Encrypted archive is missing");
         }
@@ -436,7 +417,9 @@ public final class UmbraClassLoader extends ClassLoader {
             return value instanceof Integer ? ((Integer) value).intValue() : -1;
         } catch (Throwable unavailable) {
             if (DEBUG) {
-                say(logToken() + " native guard unavailable: " + unavailable);
+                Throwable cause = unavailable.getCause();
+                say(logToken() + " native guard unavailable: " + unavailable
+                        + (cause == null ? "" : " cause=" + cause));
             }
             return -1;
         }
@@ -569,6 +552,7 @@ public final class UmbraClassLoader extends ClassLoader {
 
     public static void main(String[] args) {
         try {
+            requireEntryCaller();
             run(args);
         } catch (Throwable failure) {
             if (DEBUG) {
@@ -703,25 +687,25 @@ public final class UmbraClassLoader extends ClassLoader {
         }
         java.io.InputStream stream = null;
         try {
-            stream = getResourceAsStream(name);
+            byte[] library;
+            if (resourceEntries.containsKey(name)) {
+                library = resourceContent(name);
+            } else {
+                stream = getResourceAsStream(name);
+                if (stream == null) {
+                    return;
+                }
+                library = readAll(stream);
+            }
+            library = decodeCodeLibrary(library);
             if (DEBUG) {
-                say(logToken() + " code library resource " + name + " -> "
-                        + (stream == null ? "null" : "stream"));
+                say(logToken() + " code library bytes = " + library.length
+                        + " magic=" + (library.length > 1
+                        ? Integer.toHexString(library[0] & 0xFF)
+                        + Integer.toHexString(library[1] & 0xFF) : "??"));
             }
-            if (stream == null) {
-                return;
-            }
-            byte[] library = readAll(stream);
-            if (DEBUG) {
-                say(logToken() + " code library bytes = " + library.length);
-            }
-            java.io.File temp = java.io.File.createTempFile("ums", ".tmp");
-            temp.deleteOnExit();
-            java.nio.file.Files.write(temp.toPath(), library);
-            java.util.Arrays.fill(library, (byte) 0);
             Class<?> type = Class.forName(NATIVE_LOADER, true,
                     UmbraClassLoader.class.getClassLoader());
-
             try {
                 java.lang.reflect.Method ensure = type.getMethod("ensureLoaded");
                 Object loaded = ensure.invoke(null);
@@ -732,6 +716,15 @@ public final class UmbraClassLoader extends ClassLoader {
             } catch (NoSuchMethodException noEnsure) {
 
             }
+            bindNativeNames(type);
+            if (nativeInstallBytes(type, library)) {
+                java.util.Arrays.fill(library, (byte) 0);
+                return;
+            }
+            java.io.File temp = java.io.File.createTempFile("ums", ".tmp");
+            temp.deleteOnExit();
+            java.nio.file.Files.write(temp.toPath(), library);
+            java.util.Arrays.fill(library, (byte) 0);
 
             java.lang.reflect.Method install = type.getMethod("installCodeLibrary",
                     String.class, Class.class);
@@ -763,6 +756,98 @@ public final class UmbraClassLoader extends ClassLoader {
                 }
             }
         }
+    }
+
+    private static boolean nativeInstallBytes(Class<?> type, byte[] library) {
+        try {
+            java.lang.reflect.Method method = type.getMethod("installCodeLibraryBytes",
+                    byte[].class, Class.class);
+            Object result = method.invoke(null, library, UmbraClassLoader.class);
+            int rc = result instanceof Integer ? ((Integer) result).intValue() : -1;
+            if (DEBUG) {
+                say(logToken() + " in-memory code library install -> " + rc);
+            }
+            return rc == 0;
+        } catch (Throwable unavailable) {
+            if (DEBUG) {
+                say(logToken() + " in-memory install unavailable: " + unavailable);
+            }
+            return false;
+        }
+    }
+
+    private static void requireStandardLauncher() {
+        String launcher = System.getProperty("sun.java.launcher");
+        if (launcher == null || launcher.trim().isEmpty()) {
+            fail("JNI-invoked JVM is not allowed");
+        }
+        try {
+            java.util.List<String> arguments = java.lang.management.ManagementFactory
+                    .getRuntimeMXBean().getInputArguments();
+            for (String argument : arguments) {
+                String lower = argument.toLowerCase(java.util.Locale.ROOT);
+                if (lower.indexOf("-xbootclasspath") >= 0
+                        || lower.indexOf("-javaagent") >= 0
+                        || lower.indexOf("-agentlib") >= 0
+                        || lower.indexOf("-agentpath") >= 0
+                        || lower.indexOf("-xdebug") >= 0
+                        || lower.indexOf("jdwp") >= 0) {
+                    fail("Instrumented JVM is not allowed");
+                }
+            }
+            String home = System.getProperty("java.home", "");
+            String boot = System.getProperty("sun.boot.class.path", "");
+            if (!home.isEmpty() && !boot.isEmpty()) {
+                String normalizedHome = new java.io.File(home).getAbsolutePath();
+                String[] entries = boot.split(java.io.File.pathSeparator);
+                for (String entry : entries) {
+                    if (entry.isEmpty()) {
+                        continue;
+                    }
+                    if (!new java.io.File(entry).getAbsolutePath().startsWith(normalizedHome)) {
+                        fail("Extended boot class path is not allowed");
+                    }
+                }
+            }
+        } catch (SecurityException denied) {
+            fail("Launcher arguments are not readable");
+        }
+        String classPath = System.getProperty("java.class.path", "");
+        try {
+            java.security.CodeSource source =
+                    UmbraClassLoader.class.getProtectionDomain().getCodeSource();
+            if (source != null && source.getLocation() != null) {
+                java.io.File archive = new java.io.File(source.getLocation().toURI());
+                if (!classPath.contains(archive.getName())) {
+                    fail("Archive is not on the launcher class path");
+                }
+                if (archive.isFile()) {
+                    String command = System.getProperty("sun.java.command", "");
+                    if (!command.contains(archive.getName())) {
+                        fail("Archive is not the launcher command");
+                    }
+                }
+            }
+        } catch (SecurityException denied) {
+            fail("Archive location is not readable");
+        } catch (Throwable ignored) {
+
+        }
+    }
+
+    private static byte[] decodeCodeLibrary(byte[] library) {
+        try {
+            Class<?> type = Class.forName(NATIVE_LOADER, true,
+                    UmbraClassLoader.class.getClassLoader());
+            java.lang.reflect.Method decode = type.getMethod("decodeCodeLibrary", byte[].class);
+            Object decoded = decode.invoke(null, library);
+            if (decoded instanceof byte[]) {
+                return (byte[]) decoded;
+            }
+        } catch (Throwable ignored) {
+
+        }
+        return library;
     }
 
     private static byte[] readAll(java.io.InputStream stream) throws java.io.IOException {
@@ -866,8 +951,63 @@ public final class UmbraClassLoader extends ClassLoader {
         hostRoot = root == null ? null : root.clone();
     }
 
+    private void requireLoaderCaller(boolean allowClassLoader) {
+        StackTraceElement[] trace = new Throwable().getStackTrace();
+        if (trace.length < 3) {
+            fail("Payload path called outside the loader");
+        }
+        String caller = trace[2].getClassName();
+        if (caller.equals(UmbraClassLoader.class.getName())) {
+            return;
+        }
+        if (!allowClassLoader || !"java.lang.ClassLoader".equals(caller)) {
+            fail("Reflective payload access");
+        }
+        for (int i = 3; i < trace.length; i++) {
+            String frame = trace[i].getClassName();
+            if (frame.equals(UmbraClassLoader.class.getName())
+                    || frame.equals("java.lang.ClassLoader")) {
+                continue;
+            }
+            if (frame.startsWith("java.") || frame.startsWith("jdk.internal.")
+                    || frame.startsWith("sun.reflect.") || frame.startsWith("java.lang.reflect.")) {
+                continue;
+            }
+            if (frame.startsWith("@@FLATPREFIX@@") || frame.startsWith("@@NATIVEPREFIX@@")) {
+                continue;
+            }
+            Class<?> type = null;
+            try {
+                type = Class.forName(frame, false, ClassLoader.getSystemClassLoader());
+            } catch (Throwable ignored) {
+                continue;
+            }
+            ClassLoader owner = type == null ? null : type.getClassLoader();
+            if (owner == null) {
+                continue;
+            }
+            if (owner != this) {
+                fail("Payload initiator is outside the archive");
+            }
+            return;
+        }
+    }
+
+    private static void requireEntryCaller() {
+        StackTraceElement[] trace = new Throwable().getStackTrace();
+        for (StackTraceElement frame : trace) {
+            String name = frame.getClassName();
+            if (name.startsWith("java.lang.reflect.")
+                    || name.startsWith("sun.reflect.")
+                    || name.startsWith("jdk.internal.reflect.")) {
+                fail("Reflective entry is not allowed");
+            }
+        }
+    }
+
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
+        requireLoaderCaller(true);
         String entry = classEntries.get(name);
         if (entry == null) {
             throw new ClassNotFoundException(name);
@@ -897,6 +1037,15 @@ public final class UmbraClassLoader extends ClassLoader {
                 if (declared == null || !name.equals(declared)) {
                     fail("Class payload name mismatch");
                 }
+                if (nativeBound && !nativePlainDefineReady()) {
+                    fail("Native class definition is unavailable");
+                }
+                if (nativePlainDefineReady()) {
+                    Class<?> defined = nativePlainDefine(name, bytes);
+                    if (defined != null) {
+                        return defined;
+                    }
+                }
             } catch (SecurityException e) {
                 throw e;
             } catch (Exception e) {
@@ -908,6 +1057,60 @@ public final class UmbraClassLoader extends ClassLoader {
         } finally {
             UmbraCrypto.wipe(bytes);
         }
+    }
+
+    private static volatile java.lang.reflect.Method nativePlainDefineMethod;
+    private static volatile boolean nativePlainDefineResolved;
+
+    private static boolean nativePlainDefineReady() {
+        if (!nativePlainDefineResolved) {
+            synchronized (UmbraClassLoader.class) {
+                if (!nativePlainDefineResolved) {
+                    nativePlainDefineResolved = true;
+                    if (NATIVE_LOADER != null && !NATIVE_LOADER.isEmpty()
+                            && NATIVE_LOADER.charAt(0) != '@') {
+                        try {
+                            Class<?> type = Class.forName(NATIVE_LOADER, true,
+                                    UmbraClassLoader.class.getClassLoader());
+                            nativePlainDefineMethod = type.getDeclaredMethod("defineClass1",
+                                    ClassLoader.class, String.class, byte[].class,
+                                    byte[].class, byte[].class);
+                            nativePlainDefineMethod.setAccessible(true);
+                        } catch (Throwable unavailable) {
+                            nativePlainDefineMethod = null;
+                        }
+                    }
+                }
+            }
+        }
+        return nativePlainDefineMethod != null;
+    }
+
+    private Class<?> nativePlainDefine(String name, byte[] bytes) {
+        byte[] expected = classDigests.get(name);
+        if (expected == null || digestKey == null) {
+            fail("Native class digest is missing");
+            return null;
+        }
+        try {
+            Object value = nativePlainDefineMethod.invoke(null, this, name.replace('.', '/'),
+                    bytes, digestKey, expected);
+            if (value instanceof Class) {
+                return (Class<?>) value;
+            }
+            fail("Native class definition returned no class");
+        } catch (java.lang.reflect.InvocationTargetException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof SecurityException) {
+                throw (SecurityException) cause;
+            }
+            fail("Native class definition failed");
+        } catch (SecurityException failure) {
+            throw failure;
+        } catch (Throwable failure) {
+            fail("Native class definition failed");
+        }
+        return null;
     }
 
     private void definePackageFor(String className) {
@@ -927,6 +1130,7 @@ public final class UmbraClassLoader extends ClassLoader {
     }
 
     private byte[] loadClassPayload(String className, String entryName) throws ClassNotFoundException {
+        requireLoaderCaller(false);
         if (guardSignal()) {
             guardRefuse("class decryption");
         }
@@ -955,6 +1159,7 @@ public final class UmbraClassLoader extends ClassLoader {
     }
 
     private byte[] payloadKey(String label, byte[] sealed, byte[] root) {
+        requireLoaderCaller(false);
         byte[] nonce = UmbraCrypto.nonceOf(sealed);
         try {
             return UmbraCrypto.entryKey(masterKey, label, nonce, root);
@@ -964,6 +1169,7 @@ public final class UmbraClassLoader extends ClassLoader {
     }
 
     private byte[] classRoot(String name) {
+        requireLoaderCaller(false);
         if (!gateBound || gateFreeClasses.contains(name)) {
             return null;
         }
@@ -1310,8 +1516,7 @@ public final class UmbraClassLoader extends ClassLoader {
         if (expected == null || restored == null) {
             return false;
         }
-        byte[] actual = UmbraCrypto.keyedDigest(digestKey, "d:c:" + name, restored,
-                classRoot(name));
+        byte[] actual = UmbraCrypto.hmacSha256(digestKey, restored);
         boolean valid = UmbraCrypto.constantTimeEquals(expected, actual);
         UmbraCrypto.wipe(actual);
         return valid;
@@ -1573,7 +1778,7 @@ public final class UmbraClassLoader extends ClassLoader {
     }
 
     private static byte[] siteSeedConstant() {
-        // Assembled at runtime so the compiler cannot fold it into one literal.
+
         StringBuilder seedText = new StringBuilder();
         seedText.append(SITE_SEED_0).append(SITE_SEED_1).append(SITE_SEED_2);
         String value = seedText.toString().trim();

@@ -1,15 +1,5 @@
 package io.umbra.core.jni.guard;
 
-/**
- * Minimal PE/COFF reader used by the guard pass to compute the expected code
- * prologues of the exported guard functions.
- *
- * <p>The native guard compares the first bytes of its own functions (as loaded
- * in memory) against these file bytes, which detects inline hooks / trampolines
- * placed on the guard's check and token functions. When a symbol cannot be
- * resolved the pass simply skips that check, so a toolchain/linker variation can
- * never produce a false positive.</p>
- */
 public final class PeImage {
 
     private PeImage() {

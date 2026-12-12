@@ -18,16 +18,6 @@ import java.util.Map;
 import java.util.Random;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Pass-side helper that injects the shared crypto template and the templates
- * that link against it.
- *
- * <p>{@link UmbraCrypto} is injected once per output program under a name that
- * is derived deterministically from the run seed, so that independent passes
- * (string encryption, integrity, class encryption) can all refer to the same
- * copy. Templates that call it are remapped from their compile-time reference
- * ({@code io/umbra/core/runtime/crypto/UmbraCrypto}) to the injected name.</p>
- */
 public final class CryptoSupport {
 
     private static final String CRYPTO_TEMPLATE = "io/umbra/core/runtime/crypto/UmbraCrypto";
@@ -84,6 +74,7 @@ public final class CryptoSupport {
         }
         TemplateInjector.stripDebugInfo(remapped);
         pool.addGenerated(remapped);
+        pool.markTemplate(remapped.name);
     }
 
     public static String randomName(ClassPool pool, long seed, String salt, String prefix) {

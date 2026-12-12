@@ -20,6 +20,8 @@ import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TableSwitchInsnNode;
+import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.ArrayList;
@@ -29,41 +31,6 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Countermeasures aimed at automated / LLM-assisted static analysis.
- *
- * <p>The pass is a JVM approximation of the ideas behind Matryoshka Wall,
- * Double Fond, Dispatch Maze and SemAder-style semantic decoys:</p>
- * <ul>
- *   <li><b>Semantic decoys</b> (Double Fond / SemAder): plausible string
- *       parsers, checksum helpers and normalizers are added to real classes.
- *       Each decoy uses one of four different shapes, has a different return
- *       type and reuses a literal that already exists in the same class, so the
- *       decoys do not cluster by structure, signature or vocabulary.</li>
- *   <li><b>Guarded call sites</b> (Dispatch Maze): real methods call a decoy
- *       behind a predicate whose seed comes from {@code System.nanoTime()}. The
- *       branch is therefore not statically foldable, and the decoys are
- *       referenced from live code instead of looking like unused leftovers.</li>
- *   <li><b>Chained decoys</b>: each decoy also calls the next one behind the
- *       same predicate, so a reference-graph walk finds a chain rather than a
- *       set of leaves.</li>
- *   <li><b>Nested forwarding walls</b> (Matryoshka): a method body is moved
- *       behind one or more private forwarding layers, so a decompiler/LLM sees
- *       a chain of methods instead of the original body.</li>
- * </ul>
- *
- * <p>Every generated member is named through the same {@link NameGenerator} and
- * dictionary the renamer uses, so decoys and wrappers are indistinguishable from
- * renamed program members. Earlier versions used semantic identifiers
- * ({@code expandRoundKey}) and fixed prefixes ({@code s$0}); in a renamed
- * artifact those stood out as the only readable names, which made the decoys
- * trivial to filter out.</p>
- *
- * <p>This raises the token/compute cost of static analysis. It is not a
- * security proof, and dynamic execution plus a human analyst can still recover
- * the logic. The pass runs after renaming and before string encryption and
- * virtualization, so generated code is still encrypted and can be virtualized.</p>
- */
 public final class AntiLlmPass implements Pass {
 
     private enum Shape {
@@ -81,7 +48,7 @@ public final class AntiLlmPass implements Pass {
 
     @Override
     public String name() {
-        return "anti-llm";
+        return "semantic-noise";
     }
 
     @Override
@@ -101,6 +68,8 @@ public final class AntiLlmPass implements Pass {
         int wrapperLayers = 0;
         int seeds = 0;
         int classes = 0;
+        int poisonMethods = 0;
+        int poisonStrings = 0;
         Random random = context.random();
         UmbraConfig.RenamerOptions renamer = context.config().renamer();
         NameGenerator names = new NameGenerator(random, "", renamer.dictionary(),
@@ -193,6 +162,27 @@ public final class AntiLlmPass implements Pass {
                 }
             }
 
+            int extraPoisonMethods = context.config().optionInt(
+                    "antiLlm.poisonMethodsPerClass", 2);
+            if (extraPoisonMethods > 0) {
+                List<String> literalsForPoison = collectLiterals(node);
+                for (int i = 0; i < extraPoisonMethods; i++) {
+                    String name = uniqueMethodName(node, names);
+                    node.methods.add(createPoisonMethod(name, literalsForPoison,
+                            random.nextInt(5) + 3, random));
+                    added.add(name);
+                    poisonMethods++;
+                    touched = true;
+                }
+            }
+            int extraPoisonStrings = context.config().optionInt("antiLlm.poisonStrings", 8);
+            if (extraPoisonStrings > 0) {
+                addPoisonStrings(node, uniqueFieldName(node, names), extraPoisonStrings,
+                        collectLiterals(node), random);
+                poisonStrings += extraPoisonStrings;
+                touched = true;
+            }
+
             int layers = context.config().antiLlm().wrapperLayers();
             int maxWrapped = context.config().antiLlm().maxWrappedMethodsPerClass();
             if (layers > 0 && maxWrapped > 0) {
@@ -259,8 +249,11 @@ public final class AntiLlmPass implements Pass {
         context.stats().add("antiLlm.wrapperLayers", wrapperLayers);
         context.stats().add("antiLlm.seeds", seeds);
         context.stats().add("antiLlm.classes", classes);
-        context.log().info("anti-llm: %d decoy methods, %d guarded call sites, %d wrapper layers across %d classes",
-                decoys, callSites, wrapperLayers, classes);
+        context.stats().add("antiLlm.poisonMethods", poisonMethods);
+        context.stats().add("antiLlm.poisonStrings", poisonStrings);
+        context.log().info("anti-llm: %d decoy methods, %d guarded call sites, %d wrapper layers, "
+                        + "%d poison methods, %d poison strings across %d classes",
+                decoys, callSites, wrapperLayers, poisonMethods, poisonStrings, classes);
     }
 
     private static boolean callSiteEligible(MethodNode method) {
@@ -557,6 +550,83 @@ public final class AntiLlmPass implements Pass {
     private static int oddMultiplier(Random random) {
         int value = (random.nextInt() | 1);
         return value == 0 ? 31 : value;
+    }
+
+    private static final String[] POISON_NAMES = {
+            "java.lang.Runtime", "javax.crypto.Cipher", "com.sun.jna.Native",
+            "io.umbra.runtime.Guard", "checkLicence", "verifySignature",
+            "decryptPayload", "Lcom/example/security/TokenGuard;",
+            "META-INF/services/java.sql.Driver", "java/lang/invoke/MethodHandles",
+            "loadLibrary", "registerNatives", "onDetection", "sealedArchive",
+            "nativeKeyRoot", "classDigest", "antiDump", "watchdogHeartbeat"
+    };
+
+    private static String poisonText(List<String> literals, Random random) {
+        int mode = random.nextInt(4);
+        if (mode == 0 && !literals.isEmpty()) {
+            return literals.get(random.nextInt(literals.size())) + "$"
+                    + Integer.toHexString(random.nextInt());
+        }
+        if (mode == 1) {
+            return POISON_NAMES[random.nextInt(POISON_NAMES.length)] + "$"
+                    + Integer.toHexString(random.nextInt());
+        }
+        if (mode == 2) {
+            return "L" + POISON_NAMES[random.nextInt(POISON_NAMES.length)].replace('.', '/')
+                    + ";." + POISON_NAMES[random.nextInt(POISON_NAMES.length)] + "()V";
+        }
+        return "Invalid " + POISON_NAMES[random.nextInt(POISON_NAMES.length)]
+                + " state 0x" + Integer.toHexString(random.nextInt());
+    }
+
+    private static MethodNode createPoisonMethod(String name, List<String> literals, int cases,
+                                                  Random random) {
+        MethodNode method = new MethodNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC
+                | Opcodes.ACC_SYNTHETIC, name, "(I)I", null, null);
+        LabelNode end = new LabelNode();
+        LabelNode[] labels = new LabelNode[cases];
+        for (int i = 0; i < cases; i++) {
+            labels[i] = new LabelNode();
+        }
+        InsnList code = method.instructions;
+        code.add(new VarInsnNode(Opcodes.ILOAD, 0));
+        code.add(new TableSwitchInsnNode(0, cases - 1, end, labels));
+        for (int i = 0; i < cases; i++) {
+            code.add(labels[i]);
+            code.add(new LdcInsnNode(poisonText(literals, random)));
+            code.add(new InsnNode(Opcodes.POP));
+            code.add(new JumpInsnNode(Opcodes.GOTO, end));
+        }
+        code.add(end);
+        code.add(new InsnNode(Opcodes.ICONST_0));
+        code.add(new InsnNode(Opcodes.IRETURN));
+        method.maxLocals = 1;
+        method.maxStack = 1;
+        return method;
+    }
+
+    private static void addPoisonStrings(ClassNode node, String fieldName, int count,
+                                         List<String> literals, Random random) {
+        if (count <= 0) {
+            return;
+        }
+        node.fields.add(new FieldNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC
+                | Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC, fieldName,
+                "[Ljava/lang/String;", null, null));
+        InsnList init = new InsnList();
+        AsmUtil.pushInt(init, count);
+        init.add(new TypeInsnNode(Opcodes.ANEWARRAY, "java/lang/String"));
+        for (int i = 0; i < count; i++) {
+            init.add(new InsnNode(Opcodes.DUP));
+            AsmUtil.pushInt(init, i);
+            init.add(new LdcInsnNode(poisonText(literals, random)));
+            init.add(new InsnNode(Opcodes.AASTORE));
+        }
+        init.add(new FieldInsnNode(Opcodes.PUTSTATIC, node.name, fieldName,
+                "[Ljava/lang/String;"));
+        MethodNode clinit = ensureClinit(node);
+        clinit.instructions.insert(init);
+        clinit.maxStack = Math.max(clinit.maxStack, 4);
     }
 
     private static MethodNode createSeed(String name, Random random) {

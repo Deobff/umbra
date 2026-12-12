@@ -15,28 +15,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Failure context and reporting for a single Umbra run.
- *
- * <p>Umbra used to answer every failure with one line on {@code System.err}
- * ("Umbra failed: ...") and the raw exit code. The desktop console only reads
- * the child's stdout, so a failed run looked like "finished with exit 1" with no
- * reason at all, and an {@link Error} (out of memory, stack overflow) was not
- * even caught. This class keeps the context of the run (phase, pass,
- * progress, the tail of the log) so the CLI can print a reason that names the
- * failing stage and write the same detail to a file the user can reopen later.</p>
- *
- * <p>It is deliberately static: one CLI run per JVM, and the engine, the passes
- * and the CLI entry point all need to write into the same record. All fields are
- * volatile, the report writing never throws, and a failure inside the reporter
- * must never replace the failure it is describing.</p>
- */
 public final class FailureReport {
 
-    /** How many recent log lines are kept for the report. */
     private static final int LOG_TAIL = 60;
 
-    /** How many stack frames are printed inline (the file keeps all of them). */
     private static final int INLINE_FRAMES = 12;
 
     private static volatile Log attachedLog;
@@ -52,9 +34,6 @@ public final class FailureReport {
     private FailureReport() {
     }
 
-    // ------------------------------------------------------------------ context
-
-    /** Clears the record before a run; called by the CLI and the engine. */
     public static void reset() {
         phase = "startup";
         passName = null;
@@ -67,24 +46,20 @@ public final class FailureReport {
         }
     }
 
-    /** Records the current stage: load, hierarchy, pass, write, post, verify, report. */
     public static void phase(String name) {
         phase = name;
     }
 
-    /** Records the pass that is running right now. */
     public static void pass(String name) {
         passName = name == null || name.isEmpty() ? null : name;
         passClass = null;
     }
 
-    /** Records the last progress tick so a hang or a crash points at a stage. */
     public static void progress(int value, String message) {
         percent = value;
         progressMessage = message;
     }
 
-    /** Reads a fact back (used for the recorded command line). */
     public static String fact(String key) {
         if (key == null) {
             return "";
@@ -95,7 +70,6 @@ public final class FailureReport {
         }
     }
 
-    /** Keeps a named fact (input, output, seed, preset, ...) for the report. */
     public static void fact(String key, String value) {
         if (key == null) {
             return;
@@ -105,7 +79,6 @@ public final class FailureReport {
         }
     }
 
-    /** The log whose tail is attached to a failure report. */
     public static void attachLog(Log log) {
         attachedLog = log;
     }
@@ -122,7 +95,6 @@ public final class FailureReport {
         return startedAt;
     }
 
-    /** One line that says where the run was when it died. */
     public static String contextLine() {
         StringBuilder out = new StringBuilder();
         out.append("phase: ").append(phase);
@@ -141,9 +113,6 @@ public final class FailureReport {
         return out.toString();
     }
 
-    // -------------------------------------------------------------- exceptions
-
-    /** The deepest cause, which is nearly always the interesting one. */
     public static Throwable rootCause(Throwable failure) {
         Throwable current = failure;
         int guard = 0;
@@ -157,7 +126,6 @@ public final class FailureReport {
         return current == null ? failure : current;
     }
 
-    /** "java.io.FileSystemException: The process cannot access the file" */
     public static String causeLine(Throwable failure) {
         Throwable root = rootCause(failure);
         String message = root.getMessage();
@@ -168,7 +136,6 @@ public final class FailureReport {
         return type + ": " + collapse(message);
     }
 
-    /** Human hint for the failure classes Umbra actually sees in the field. */
     public static String hint(Throwable failure) {
         Throwable root = rootCause(failure);
         String type = root.getClass().getName();
@@ -231,20 +198,10 @@ public final class FailureReport {
         if (type.endsWith("ConfigException")) {
             return "the configuration is rejected before any transform ran; fix the option named in the message";
         }
-        if (type.endsWith("LicenseException")) {
-            return "the enterprise license is missing or invalid (exit code 3)";
-        }
         return "re-run the same command with -v; the failure report next to the output has the full stack, "
                 + "the effective configuration and the tail of the run log";
     }
 
-    // ------------------------------------------------------------------- render
-
-    /**
-     * Prints the compact failure block to {@code target}. Every line is prefixed
-     * so a log scraper can find it; the message is intentionally short enough to
-     * read in a console.
-     */
     public static void render(PrintStream target, String summary, Throwable failure) {
         if (target == null) {
             return;
@@ -265,24 +222,15 @@ public final class FailureReport {
             target.println("[ERROR]   hint: " + hint(failure));
             target.flush();
         } catch (Throwable ignored) {
-            
+
         }
     }
 
-    /**
-     * Writes the full failure report next to {@code target} (or into the current
-     * directory when it is null) and returns the file, or null when even that
-     * could not be done.
-     */
     public static Path write(Path target, String variant, String summary, Throwable failure,
                              int exitCode, String version, String commandLine) {
         return write(target, variant, summary, failure, exitCode, version, commandLine, null);
     }
 
-    /**
-     * Same as the seven argument form, but appends caller supplied lines (for
-     * example the class list of a failed verification) before the log tail.
-     */
     public static Path write(Path target, String variant, String summary, Throwable failure,
                              int exitCode, String version, String commandLine,
                              List<String> extra) {
@@ -373,12 +321,6 @@ public final class FailureReport {
         return out.toString();
     }
 
-    /**
-     * Directory the report lands in: next to the output archive when the run had
-     * one, otherwise the working directory. The input directory is deliberately
-     * never used - it is the user's project, and a failed run must not drop
-     * files there.
-     */
     private static Path directoryFor(Path target) {
         Path path = target;
         if (path == null) {
@@ -418,7 +360,6 @@ public final class FailureReport {
         return name;
     }
 
-    /** The tail of the run log, newest last. */
     private static List<String> logTail() {
         Log log = attachedLog;
         if (log == null) {
@@ -431,9 +372,6 @@ public final class FailureReport {
         }
     }
 
-    // ------------------------------------------------------------------- stacks
-
-    /** The first frames of the deepest cause chain, for the console block. */
     private static String shortStack(Throwable failure) {
         StringWriter buffer = new StringWriter();
         PrintWriter writer = new PrintWriter(buffer);
@@ -460,7 +398,6 @@ public final class FailureReport {
         return buffer.toString();
     }
 
-    /** The complete stack, causes first class last, for the report file. */
     public static String fullStack(Throwable failure) {
         if (failure == null) {
             return "";

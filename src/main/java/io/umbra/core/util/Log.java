@@ -1,13 +1,11 @@
 package io.umbra.core.util;
 
-/** Minimal logging facade shared by the engine, CLI and GUI. */
 public final class Log {
 
     public interface Sink {
         void line(String level, String message);
     }
 
-    /** How many lines are kept for a failure report; the run log is unbounded otherwise. */
     private static final int RECENT = 400;
 
     private final Sink sink;
@@ -62,11 +60,6 @@ public final class Log {
         }
     }
 
-    /**
-     * Keeps the newest lines so a failure can report what the run was doing.
-     * The buffer is bounded and independent of the sink, so it works for the
-     * CLI, the desktop console and the build plugins alike.
-     */
     private void remember(String level, String message) {
         synchronized (recent) {
             recent.addLast("[" + level + "] " + message);
@@ -76,7 +69,6 @@ public final class Log {
         }
     }
 
-    /** The newest {@code count} log lines, oldest first. */
     public java.util.List<String> tail(int count) {
         java.util.List<String> out = new java.util.ArrayList<String>();
         synchronized (recent) {

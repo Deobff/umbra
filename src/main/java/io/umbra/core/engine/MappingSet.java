@@ -4,7 +4,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Bidirectional naming information produced by the renamer. */
 public final class MappingSet {
 
     private final Map<String, String> classes = new LinkedHashMap<String, String>();

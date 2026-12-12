@@ -53,19 +53,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Flow/MBA control-flow protection tests.
- *
- * <p>Plain-main test harness (no JUnit): the build runs every {@code *Test}
- * class and a non-zero exit fails the build.</p>
- *
- * <p>The class synthesises Java 8 methods with ASM, runs the MBA, flow,
- * flattening and exception passes on them, checks the produced class with
- * {@link CheckClassAdapter} and the real JVM verifier (by defining and
- * invoking it), and compares every result with a plain Java reference
- * implementation. The demo JAR is then obfuscated with the CLI and executed end
- * to end for both {@code normal} and {@code aggressive} flow levels.</p>
- */
 public final class FlowTest {
 
     private static final String TARGET = "test/FlowTarget";
@@ -597,8 +584,7 @@ public final class FlowTest {
                 "--set", "mba.depth=3",
                 "--set", "flowObfuscation.level=normal",
                 "--set", "exceptionObfuscation.enabled=true",
-                "--verify",
-                "--seed", "777");
+                "--verify");
         check(Files.exists(normalJar), "demo obfuscation produced an output jar: " + tail(cliOut));
         String runOut = runIn(outputDir, java, "-jar", normalJar.toString());
         check(runOut.contains("OK"), "demo (normal flow) prints OK: " + tail(runOut));
@@ -613,8 +599,7 @@ public final class FlowTest {
                 "--set", "flowObfuscation.level=aggressive",
                 "--set", "exceptionObfuscation.enabled=true",
                 "--set", "exception.level=3",
-                "--verify",
-                "--seed", "778");
+                "--verify");
         String aggressiveOut = runIn(outputDir, java, "-jar", aggressiveJar.toString());
         check(aggressiveOut.contains("OK"), "demo (aggressive flow) prints OK: " + tail(aggressiveOut));
     }

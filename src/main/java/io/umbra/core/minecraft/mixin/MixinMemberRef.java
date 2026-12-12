@@ -1,13 +1,5 @@
 package io.umbra.core.minecraft.mixin;
 
-/**
- * A member reference parsed from a Mixin injection annotation.
- *
- * <p>{@code owner} is {@code null} when the annotation only names the member
- * and the owner has to be derived from the {@code @Mixin} target list.
- * {@code desc} is {@code null} when the reference names the member without a
- * descriptor, which means "keep every descriptor of that name".</p>
- */
 public final class MixinMemberRef {
 
     private final String owner;

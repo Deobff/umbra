@@ -4,14 +4,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.MethodInsnNode;
 
-/**
- * Donor {@code StaticSeedLoaderRenderer}: one {@code private static int <rnd>(int a, int b)}
- * per class whose body is {@code return a ^ b}, and every edge writes
- * {@code local = <rnd>(local, successor ^ block)}.
- *
- * <p>The class-level helper is also the only place a static analyser can find
- * the XOR at all: the call sites carry two opaque operands and no operator.</p>
- */
 public final class StaticSeedLoader implements SeedLoader {
 
     @Override

@@ -16,16 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Renames {@code assets/<domain>} resource directories and rewrites matching
- * string constants in code.
- *
- * <p>This hides domain names such as {@code clickgui} or {@code keystrokesmod}
- * while keeping the resource payload and relative paths unchanged. Bare domain
- * strings (used by {@code ResourceLocation}) are rewritten only when the domain
- * is listed in {@code resources.rewriteDomains}; this avoids changing unrelated
- * strings such as commands.</p>
- */
 public final class ResourcePathObfuscationPass implements Pass {
 
     private static final String ASSETS = "assets/";

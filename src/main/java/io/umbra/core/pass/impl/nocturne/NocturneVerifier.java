@@ -11,18 +11,6 @@ import java.io.StringWriter;
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * Verification gate for Nocturne.
- *
- * <p>Nocturne rewrites whole method bodies and injects shadow methods, so a bug
- * in one dispatch/shadow pair could emit an unverifiable class. Before a class
- * is accepted, its transformed form is serialized with {@code COMPUTE_FRAMES}
- * and checked by ASM's {@link CheckClassAdapter}. The checker resolves the
- * program's own reference types through a class loader backed by the current
- * {@code ClassPool}, so frame merges against input classes behave like they do
- * at engine write time. A rejected class is restored by the pass and reported
- * as a skip.</p>
- */
 public final class NocturneVerifier {
 
     private final PassContext context;

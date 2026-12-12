@@ -17,17 +17,6 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
-/**
- * Transform-then-verify gate shared by control-flow passes.
- *
- * <p>A method is transformed on a deep copy ({@link #copy(MethodNode)}), the
- * resulting method is serialized as a one-method class with computed frames and
- * checked by ASM's {@link CheckClassAdapter} using the program's own class pool
- * for hierarchy resolution, and only a successful method is committed back
- * ({@link #commit(MethodNode, MethodNode)}). Any verifier or frame-computation
- * failure therefore leaves the original method byte-for-byte intact, which is
- * what guarantees that a pass can never produce an unverifiable class.</p>
- */
 public final class MethodGate {
 
     private final PassContext context;
@@ -85,20 +74,6 @@ public final class MethodGate {
         return copy;
     }
 
-    /**
-     * Commits a verified method into the class.
-     *
-     * <p>The committed body is a <em>fresh</em> copy of the verified work method,
-     * not the work method itself. {@link #verify} serialised the work method with a
-     * throw-away {@link ClassWriter}, and that writer binds every {@link LabelNode}
-     * to its own {@code Label} resolution state. Reusing those labels in the final
-     * serialisation makes ASM compute jump offsets against the old writer, which
-     * produces a class that writes out cleanly but jumps into the middle of an
-     * instruction (the verifier then reports {@code Undefined label used} or
-     * {@code Cannot pop operand off an empty stack}). Copying here gives the final
-     * writer unbound labels, so every pass that goes through this gate is safe
-     * without having to clone the body itself.</p>
-     */
     public static void commit(MethodNode target, MethodNode work) {
         MethodNode fresh = copy(work);
         target.instructions = fresh.instructions;

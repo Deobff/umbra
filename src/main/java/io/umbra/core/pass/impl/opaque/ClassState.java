@@ -17,19 +17,6 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Per-class bookkeeping for the opaque-predicate pass.
- *
- * <p>Two-phase on purpose (CONTRACT 5): nothing is written into the class until
- * the transform of the whole class is known to be kept. Helper methods, the
- * loader fields and the {@link RuntimeTable} chunks are only recorded here and
- * {@link #materialize()} commits them; a rolled-back class therefore leaves no
- * orphan member behind.</p>
- *
- * <p>Every choice (class seed, helper name, argument order, constants) comes
- * from the per-class stream, so a run stays byte-reproducible for a seed and no
- * value depends on how many numbers the passes before this one drew.</p>
- */
 public final class ClassState {
 
     private final PassContext context;
@@ -57,7 +44,6 @@ public final class ClassState {
         this.classSeed = random.nextInt();
     }
 
-    /** Set once, before {@link #prepare()}: the loader needs this instance for naming. */
     public void setLoader(SeedLoader loader) {
         this.loader = loader;
     }
@@ -82,7 +68,6 @@ public final class ClassState {
         return classSeed;
     }
 
-    /** True when the XOR helper reads its two operands in the other order (donor's {@code swapped}). */
     public boolean swapped() {
         return swapped;
     }
@@ -95,7 +80,6 @@ public final class ClassState {
         return runtimePairs;
     }
 
-    /** Installs the loader's helper shape, if the loader wants one. */
     public void prepare() {
         if (loader.needsHelper()) {
             loader.install(this);
@@ -113,10 +97,6 @@ public final class ClassState {
         helpers.add(helper);
     }
 
-    /**
-     * The helper every {@code internal} guard calls. When a seed loader already
-     * installed one, its body is reused: all five shapes compute {@code a ^ b}.
-     */
     public String ensureXorHelper() {
         if (helpers.isEmpty()) {
             XorHelper.install(this, XorHelper.plain(swapped), 2, 2);
@@ -128,13 +108,6 @@ public final class ClassState {
         pendingFields.add(field);
     }
 
-    /**
-     * Pushes a build-time constant. It goes through the per-class runtime table
-     * whenever one is available, which is the only way the edge mask
-     * ({@code successor ^ block}) never appears as an {@code ldc} at a use site;
-     * only when the table budget for this class is spent does it degrade to a
-     * plain pushed constant, and that degradation is counted.
-     */
     public void pushConstant(InsnList out, int value) {
         RuntimeTable.Pair pair = table.pair(value);
         if (pair == null) {
@@ -146,14 +119,12 @@ public final class ClassState {
         runtimePairs++;
     }
 
-    /** The donor's method predicate: {@code (private ^ classSeed) ^ classSeed}, i.e. {@code private}. */
     public void pushMethodPrivate(InsnList out, int privateValue) {
         pushConstant(out, privateValue ^ classSeed);
         pushConstant(out, classSeed);
         out.add(new InsnNode(Opcodes.IXOR));
     }
 
-    /** Writes the recorded members; the caller has already decided the class is kept. */
     public void materialize() {
         for (FieldNode field : pendingFields) {
             node.fields.add(field);
@@ -164,7 +135,6 @@ public final class ClassState {
         table.materialize(node);
     }
 
-    /** A field name that no existing or pending field of this class uses. */
     public String uniqueFieldName(Random random, int length) {
         Set<String> names = new HashSet<String>();
         for (FieldNode field : node.fields) {

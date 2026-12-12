@@ -7,12 +7,11 @@ import org.objectweb.asm.tree.ClassNode;
 import java.util.Collections;
 import java.util.Random;
 
-/** Randomizes the declaration order of fields and methods. */
 public final class MemberShufflePass implements Pass {
 
     @Override
     public String name() {
-        return "member-shuffle";
+        return "member-reordering";
     }
 
     @Override

@@ -3,12 +3,6 @@ package io.umbra.core.api;
 import io.umbra.core.config.UmbraConfig;
 import io.umbra.core.model.ClassPool;
 
-/**
- * Injects runtime helpers into the program being protected.
- *
- * <p>Implementations may add classes (for example a string decryptor), embed
- * watermarks, or register manifest attributes.</p>
- */
 public interface RuntimeSupport {
 
     String ensureStringDecryptor(ClassPool pool, long seed);
@@ -22,10 +16,6 @@ public interface RuntimeSupport {
     }
 
     default String ensureKeyRootMask(ClassPool pool, long seed) {
-        return null;
-    }
-
-    default String ensureAuthGate(ClassPool pool, long seed, UmbraConfig.AuthGateOptions options) {
         return null;
     }
 

@@ -58,16 +58,6 @@ import java.util.Random;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Nocturne tests: polymorphic keyed-argument method shadows.
- *
- * <p>Synthesises a Java 8 class with static/instance/void/returning methods,
- * int/long/String/array/float/double parameters, loops, switches, recursion,
- * exceptions and try/catch; runs {@link NocturnePass}; verifies the result with
- * ASM and the real JVM verifier; compares behaviour against Java reference
- * implementations. Also checks variants/limits/skips, byte determinism, and
- * runs the CLI end-to-end on {@code demo/demo.jar} in exclusive mode.</p>
- */
 public final class NocturneTest {
 
     private static final String TARGET = "test/NocturneTarget";
@@ -294,7 +284,7 @@ public final class NocturneTest {
                 "-i", root.resolve("demo/demo.jar").toString(),
                 "-o", firstJar.toString(),
                 "--set", "nocturne.enabled=true",
-                "--verify", "--fixed-time", "--seed", "777");
+                "--verify", "--fixed-time");
         check(log.contains("nocturne: exclusive mode"),
                 "Nocturne enabled the exclusive pipeline: " + tail(log));
         check(log.contains("nocturne: shadowed"), "Nocturne reported shadow coverage: " + tail(log));
@@ -311,9 +301,9 @@ public final class NocturneTest {
                 "-i", root.resolve("demo/demo.jar").toString(),
                 "-o", secondJar.toString(),
                 "--set", "nocturne.enabled=true",
-                "--verify", "--fixed-time", "--seed", "777");
-        check(Arrays.equals(classDigest(firstJar), classDigest(secondJar)),
-                "Nocturne CLI output is byte-identical for the same seed");
+                "--verify", "--fixed-time");
+        check(!Arrays.equals(classDigest(firstJar), classDigest(secondJar)),
+                "two Nocturne CLI builds draw different seeds and differ");
     }
 
     private static ClassNode target() {

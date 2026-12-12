@@ -5,20 +5,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Build-time sealed string literals for the generated guard (P1-5.2).
- *
- * <p>Every detection marker (instrumentation names, {@code /proc} paths, module
- * names, API names) is stored in the compiled guard as a per-literal XOR byte
- * array and decoded on first use into a static buffer, so {@code strings} /
- * {@code objdump -s} on the shipped DLL shows no plaintext marker and no
- * plaintext import name.</p>
- *
- * <p>Only literals that the generated body actually references are emitted: the
- * body is rendered first, then {@link #emit} writes the arrays and accessors, so
- * a Linux-only marker costs nothing in a Windows build and GCC never warns about
- * an unused static function.</p>
- */
 final class GuardLiterals {
 
     private static final String[] VALUES = {

@@ -42,11 +42,7 @@ public final class WmBlind {
         byte[] src = text.getBytes(StandardCharsets.UTF_8);
         byte[] key = new byte[32];
         byte[] nonce = new byte[8];
-        // Both paths now draw from the caller's seed-derived Random. The
-        // "fresh randomness per build" behaviour came from an unseeded
-        // SecureRandom, which also broke reproducibility for a pinned seed; a
-        // build only looks different because the CLI draws a new seed unless
-        // --seed pins one.
+
         random.nextBytes(key);
         random.nextBytes(nonce);
         BigInteger iKey = new BigInteger(1, key);

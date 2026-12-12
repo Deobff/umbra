@@ -21,17 +21,6 @@ import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
-/**
- * Checks multi-release handling in both supported modes:
- *
- * <ul>
- *   <li>{@code layout.multiRelease=preserve} (default): {@code META-INF/versions/N/}
- *       layout, entries and the {@code Multi-Release} attribute are preserved;</li>
- *   <li>{@code layout.multiRelease=flatten}: versioned classes are promoted to
- *       base paths, versioned resources are dropped and the attribute is removed
- *       (the historic Umbra behaviour).</li>
- * </ul>
- */
 public final class MultiReleaseTest {
 
     private static int checks;

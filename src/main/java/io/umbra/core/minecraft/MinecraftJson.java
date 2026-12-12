@@ -6,16 +6,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Dependency-free JSON reader used for Minecraft mod-container metadata
- * ({@code fabric.mod.json}, {@code quilt.mod.json}, mixin configurations,
- * legacy {@code mcmod.info}).
- *
- * <p>Deliberately tiny and forgiving where it is useful for obfuscator
- * detection: objects, arrays, strings, numbers, booleans and {@code null} are
- * supported. Malformed documents raise {@link IllegalArgumentException}; callers
- * turn that into a warning so a broken metadata file never aborts a run.</p>
- */
 final class MinecraftJson {
 
     private static final int MAX_DEPTH = 256;

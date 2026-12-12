@@ -6,23 +6,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Archive-layout options, read from the advanced option map.
- *
- * <p>Supported keys (all optional):</p>
- *
- * <pre>
- * layout.enabled        true|false           master switch; false = legacy flat handling
- * layout.springBoot     true|false           detect/handle Spring Boot fat JAR and WAR layouts
- * layout.war            true|false           detect/handle WAR layouts
- * layout.multiRelease   preserve|flatten     keep META-INF/versions/N (default) or flatten it
- * layout.moduleInfo     auto|keep|drop       remap module-info.class, or drop it
- * </pre>
- *
- * <p>Invalid values fall back to the documented default and are reported through
- * {@link #warnings()} so the caller can log them. The options object is immutable
- * and safe to share.</p>
- */
 public final class LayoutOptions {
 
     public enum MultiReleaseMode {

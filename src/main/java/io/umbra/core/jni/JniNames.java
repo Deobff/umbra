@@ -3,21 +3,6 @@ package io.umbra.core.jni;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * JNI symbol naming and descriptor helpers.
- *
- * <p>Implements the "Resolving Native Method Names" rules from the JNI
- * specification: a native symbol is either the <em>short</em> name
- * {@code Java_<mangled class>_<mangled method>} or, for overloaded methods, the
- * <em>long</em> name which appends {@code __} and the mangled argument
- * signature.</p>
- *
- * <p>Mangling: {@code /} becomes {@code _}, {@code _} becomes {@code _1},
- * {@code ;} becomes {@code _2}, {@code [} becomes {@code _3}, ASCII letters and
- * digits are kept and every other UTF-16 code unit becomes {@code _0} followed
- * by four lower-case hexadecimal digits (for example U+4E2D becomes
- * {@code _04e2d}).</p>
- */
 public final class JniNames {
 
     private static final char[] HEX = "0123456789abcdef".toCharArray();

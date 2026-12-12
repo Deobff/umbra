@@ -1,15 +1,5 @@
 package io.umbra.core.jni.guard;
 
-/**
- * Feature set of the generated native guard.
- *
- * <p>{@code antiDebug.level} selects a safe default profile, individual
- * {@code antiDebug.*} knobs can override every check, and expensive deep checks
- * (thread/module/memory enumeration, external handle scan) are only run from the
- * startup check and the periodic watchdog pass, never from the per-native-method
- * tick. Level 1 keeps the cheap classic checks only; level 2 enables the dynamic
- * protection set; level 3 adds the opt-in handle/dump scan.</p>
- */
 public final class GuardFeatures {
 
     public final int level;

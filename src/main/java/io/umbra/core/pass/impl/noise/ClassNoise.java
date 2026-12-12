@@ -18,34 +18,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
-/**
- * Applies decompiler-hostile but JVM-legal metadata to one {@link ClassNode}.
- *
- * <p>Three levels, cumulative:</p>
- * <ul>
- *   <li><b>1 - safe</b> (default): unknown class/field/method attributes,
- *       oversized truncated {@code SourceDebugExtension}, contradictory
- *       {@code LineNumberTable} rows, rewritten/confused
- *       {@code LocalVariableTable} rows and odd {@code MethodParameters}. The
- *       JVM verifier ignores all of these; class loading, verification, linking
- *       and execution are unaffected.</li>
- *   <li><b>2 - strong</b>: additionally replaces generic {@code Signature}
- *       attributes with syntactically valid signatures that reference missing
- *       classes/type variables, and adds phantom {@code InnerClasses} rows.
- *       Generic reflection on the affected members throws
- *       {@code TypeNotPresentException}/{@code GenericSignatureFormatError};
- *       the JVM itself does not resolve these attributes at load time.</li>
- *   <li><b>3 - hostile</b>: additionally adds a class-level attribute named
- *       {@code Code} (unknown at class level, ignored by the JVM, but it makes
- *       CFR silently skip the class), wrong-location method attributes, large
- *       bounded junk blobs and fake declared exceptions from the JDK (which are
- *       resolvable, so the JVM links fine).</li>
- * </ul>
- *
- * <p>Everything is bounded ({@link NoiseBudget}) and seeded through the pass'
- * {@link Random}. Attributes are never parsed back by Umbra, so malformed
- * payloads are free.</p>
- */
 public final class ClassNoise {
 
     public static final int LEVEL_SAFE = 1;

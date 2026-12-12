@@ -48,21 +48,6 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 
-/**
- * End-to-end harness for the native (java2c) payload work.
- *
- * <p>Unlike {@code NativeTest}, which only checks that generated C compiles, this
- * test <em>loads</em> the produced library and calls it through JNI, so every
- * semantic claim is checked against the Java reference result. The generated
- * translation unit is given exported wrappers whose symbol names match the
- * {@code native} declarations below; that is the same JNI binding the pass uses
- * ({@code Java_<mangled>}) without needing the injected loader.</p>
- *
- * <p>Covered: frem/drem (NaN, infinities, signed zero, negatives), UTF-16 string
- * literals (NUL, emoji, lone surrogate, 1000 units), member-id deduplication,
- * LZMA2 store-chunk round trip and slice extraction, the java-agent guard, class
- * initializer translation, and the three intrinsics.</p>
- */
 public final class NativePayloadTest {
 
     private static final String PROBE = "io/umbra/tests/NativePayloadTest";
@@ -73,7 +58,6 @@ public final class NativePayloadTest {
 
     private static final String LONG_STRING = buildLongString();
 
-    /** Real natives bound by the exported wrappers of the generated unit. */
     private static native float probeFrem(float a, float b);
     private static native double probeDrem(double a, double b);
     private static native String probeStr0();
@@ -87,7 +71,6 @@ public final class NativePayloadTest {
     private static native boolean probeEquals(String left, String right);
     private static native void probeClinit();
 
-    /** Target of the translated class initializer. */
     static final class ClinitTarget {
         static int value;
         static String text;
@@ -139,7 +122,6 @@ public final class NativePayloadTest {
             byte[] libraryBytes = Files.readAllBytes(library);
             check(libraryBytes.length > 0, "compiled library is not empty");
 
-            // Payload check against the real library: encode -> decode -> same digest.
             byte[] encoded = Lzma2Writer.encode(libraryBytes);
             byte[] decoded = PayloadCodec.decodeAll(encoded);
             check(Arrays.equals(libraryBytes, decoded),
@@ -162,8 +144,6 @@ public final class NativePayloadTest {
 
         System.out.println("NativePayloadTest: " + checks + " checks passed");
     }
-
-    // ------------------------------------------------------------------ build
 
     private static final class Build {
         private final CGenerator generator;
@@ -335,8 +315,6 @@ public final class NativePayloadTest {
         return out.toString();
     }
 
-    // ------------------------------------------------------------- behaviours
-
     private static void behaviour(byte[] encoded, byte[] libraryBytes) throws Exception {
         ClinitTarget.value = 0;
         ClinitTarget.text = null;
@@ -383,8 +361,6 @@ public final class NativePayloadTest {
 
         check(encoded.length > 0 && libraryBytes.length > 0, "payload bytes available for stats");
     }
-
-    // ------------------------------------------------------------- unit parts
 
     private static final class PayloadCheck {
 
@@ -435,7 +411,6 @@ public final class NativePayloadTest {
             check(hex(sha256(random)).equals(hex(sha256(PayloadCodec.decodeAll(encoded)))),
                     "round-tripped digest matches");
 
-            // Two "platforms" folded into one payload with a layout table.
             byte[] first = new byte[1000];
             byte[] second = new byte[777];
             new Random(7L).nextBytes(first);
@@ -472,15 +447,6 @@ public final class NativePayloadTest {
             check(failed, "truncated payload is rejected");
         }
 
-        /**
-         * Drives the decoder that actually runs inside the protected program.
-         *
-         * <p>{@code UmbraNativeLoader} must stay a single self-contained class, so it
-         * carries its own stored-chunk decoder instead of the payload package. This
-         * check patches the layout placeholder (the build normally does that) and
-         * calls the private decoder directly, so the runtime path is exercised and
-         * not just the build-side {@link PayloadCodec}.</p>
-         */
         void runtimeDecoderChecks() throws Exception {
             Class<?> loader = Class.forName("io.umbra.core.runtime.UmbraNativeLoader");
             byte[] original = readClass(loader);
@@ -557,8 +523,6 @@ public final class NativePayloadTest {
             check(Boolean.FALSE.equals(current.invoke(null)),
                     "the test JVM itself runs without an agent");
 
-            // The refusal must happen before anything is read or written: find the
-            // first call inside loadLibrary and require it to be agentAttached.
             byte[] bytes = readClass(loader);
             ClassNode node = new ClassNode();
             new ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG);
@@ -621,16 +585,6 @@ public final class NativePayloadTest {
                 "a look-alike method is not matched");
     }
 
-    /**
-     * Subprocess end-to-end: run the real pass, write a real jar, fork a real JVM
-     * and require the protected program to print results produced by native code.
-     *
-     * <p>A "System.load did not throw" test cannot see a payload that was written
-     * out undecoded, nor a JNI_OnLoad that returned JNI_ERR. The child exits 0 only
-     * when the payload decoded, the layout slice (or the whole payload when the
-     * layout is absent) was written out, the entry points registered and the
-     * translated methods returned the right values.</p>
-     */
     private static final class EndToEnd {
         private final String compiler;
 
@@ -754,7 +708,6 @@ public final class NativePayloadTest {
         }
     }
 
-    /** Fixture: a class whose clinit sets statics and whose method must run natively. */
     private static ClassNode demoClass() {
         ClassNode node = new ClassNode();
         node.version = Opcodes.V1_8;
@@ -871,7 +824,6 @@ public final class NativePayloadTest {
         }
     }
 
-    /** Copies the jar without one entry, to prove the loader copes. */
     private static void stripEntry(Path source, Path target, String entryName) throws Exception {
         java.util.zip.ZipFile zip = new java.util.zip.ZipFile(source.toFile());
         JarOutputStream out = new JarOutputStream(Files.newOutputStream(target));
@@ -934,9 +886,6 @@ public final class NativePayloadTest {
         return out.toString();
     }
 
-
-    // ------------------------------------------------------------------ utils
-
     private static String resolveCompiler() {
         Log log = new Log(null, false);
         String resolved = NativeCompiler.resolve("", log);
@@ -951,11 +900,6 @@ public final class NativePayloadTest {
         return bundled.isFile() ? bundled.getAbsolutePath() : null;
     }
 
-    /**
-     * Rewrites the two runtime placeholders so the decoder takes the payload path:
-     * the pass substitutes both, and a test that only patched the layout name would
-     * leave {@code payloadEnabled()} false and exercise the raw branch instead.
-     */
     private static byte[] patchRuntimePlaceholders(byte[] bytes, String replacement) {
         return patchRuntimePlaceholders(bytes, replacement, "1");
     }
@@ -991,7 +935,6 @@ public final class NativePayloadTest {
         return writer.toByteArray();
     }
 
-    /** Defines exactly one class, so the patched loader does not leak globally. */
     private static final class SingleClassLoader extends ClassLoader {
         private final String name;
         private final byte[] bytes;
@@ -1005,8 +948,7 @@ public final class NativePayloadTest {
         @Override
         protected Class<?> loadClass(String requested, boolean resolve)
                 throws ClassNotFoundException {
-            // Child-first for the one patched name: Class.forName would otherwise
-            // hand back the unpatched class already visible to the parent loader.
+
             if (this.name.equals(requested)) {
                 Class<?> defined = findLoadedClass(requested);
                 if (defined == null) {
@@ -1088,11 +1030,11 @@ public final class NativePayloadTest {
                 try {
                     Files.deleteIfExists(p);
                 } catch (java.io.IOException ignored) {
-                    // best effort
+
                 }
             });
         } catch (java.io.IOException ignored) {
-            // best effort
+
         }
     }
 

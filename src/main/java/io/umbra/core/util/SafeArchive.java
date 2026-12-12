@@ -10,33 +10,14 @@ import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/**
- * Publishing a finished archive onto its final path.
- *
- * <p>The output jar is replaced more than once per run (the writer, then the
- * integrity and class-encryption post-processors). On Windows that replace fails
- * while another process holds the destination open: an antivirus scanner that
- * just noticed the new file, the IDE, a decompiler, or a previously protected jar
- * the user launched. That is exactly how a run that worked a minute ago dies with
- * exit code 1 and a {@code FileSystemException} nobody sees.</p>
- *
- * <p>This helper retries the replace for a short window, gives every run its own
- * temporary name (two concurrent runs writing the same -o used to interleave into
- * one {@code .umbra-tmp}), and reports the destination path when the lock is real
- * instead of a bare "Access is denied".</p>
- */
 public final class SafeArchive {
 
-    /** How often the replace is retried before the lock is reported as real. */
     private static final int ATTEMPTS = 12;
 
-    /** Linear backoff base, capped per attempt; the total wait is about 5 seconds. */
     private static final long BASE_DELAY_MS = 80L;
 
-    /** Longest single pause, so a real lock still fails promptly. */
     private static final long MAX_DELAY_MS = 800L;
 
-    /** Kept in the name so leftovers are recognisable in the output directory. */
     private static final String TEMP_SUFFIX = ".umbra-tmp";
 
     private static final AtomicInteger COUNTER = new AtomicInteger();
@@ -44,10 +25,6 @@ public final class SafeArchive {
     private SafeArchive() {
     }
 
-    /**
-     * A temporary sibling of {@code target} that no other run can collide with.
-     * The file is created by the caller with a truncating stream.
-     */
     public static Path temporary(Path target) {
         Path absolute = target.toAbsolutePath();
         String name = absolute.getFileName() == null ? "umbra" : absolute.getFileName().toString();
@@ -58,11 +35,6 @@ public final class SafeArchive {
                 : parent.resolve(fileName);
     }
 
-    /**
-     * Moves {@code temp} onto {@code target}, retrying while the destination is
-     * held by another process. Throws with the destination path in the message
-     * when the lock does not clear.
-     */
     public static void publish(Path temp, Path target) throws IOException {
         IOException last = null;
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
@@ -97,7 +69,6 @@ public final class SafeArchive {
         }
     }
 
-    /** True when the failure is the Windows "file in use" family. */
     public static boolean isLock(Throwable failure) {
         Throwable current = failure;
         int guard = 0;
@@ -141,10 +112,6 @@ public final class SafeArchive {
         }
     }
 
-    /**
-     * "create-file-exception: E:\a -> E:\b": the IOException toString used to be
-     * just the two paths, which read like a message but said nothing.
-     */
     private static String describe(Throwable failure) {
         String type = failure.getClass().getSimpleName();
         String message = failure.getMessage();
@@ -159,7 +126,6 @@ public final class SafeArchive {
         return type;
     }
 
-    /** Deletes a temporary file and keeps the failure it caused out of the way. */
     public static void deleteQuietly(Path path) {
         if (path == null) {
             return;
@@ -167,7 +133,7 @@ public final class SafeArchive {
         try {
             Files.deleteIfExists(path);
         } catch (IOException ignored) {
-            
+
         }
     }
 }

@@ -10,19 +10,6 @@ import javax.crypto.Mac;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/**
- * Self-contained crypto primitives injected next to Umbra's runtime templates.
- *
- * <p>This class is a runtime template: its bytecode is copied into the
- * protected program under a random name and the templates that need AES,
- * ChaCha20, SHA-256 or HMAC-SHA-256 (string decryptor, encrypted-class loader,
- * integrity guard) are remapped to call it. It must therefore stay free of any
- * reference to other Umbra classes and free of nested/anonymous classes.</p>
- *
- * <p>Every formula here mirrors {@code io.umbra.core.util.Cipher}. Both sides
- * are validated by the round-trip and known-answer tests in
- * {@code io.umbra.tests.CryptoTest}.</p>
- */
 public final class UmbraCrypto {
 
     public static final int ALG_XOR = 0;
@@ -102,7 +89,7 @@ public final class UmbraCrypto {
             chars[i] = (char) (codes[i] ^ ((i & 1) == 0 ? 0x15 : 0x2A));
         }
         try {
-            return new String(chars).intern();
+            return new String(chars);
         } finally {
             Arrays.fill(chars, (char) 0);
         }
@@ -220,28 +207,6 @@ public final class UmbraCrypto {
         return out;
     }
 
-    /**
-     * Key-derivation domain words.
-     *
-     * <p>Every KDF prefixes its hash input with a domain separator so that one
-     * build root cannot be replayed across derivations. Those separators used to
-     * be self-describing ASCII labels ({@code "io.umbra.string.site.key.v1"} and
-     * friends) that were rewritten per build into random hex, and either way they
-     * ended up as readable {@code Utf8} constants in the injected helpers - the
-     * label handed the analyst the whole key schedule, and the rewritten hex was
-     * still a plain constant pool string that a {@code grep} could collect.</p>
-     *
-     * <p>The separator is now a 4-byte little-endian domain number: it lands in the
-     * method body as an {@code ICONST}/{@code BIPUSH} operand, never in the
-     * constant pool, and it reveals nothing about what the domain is for. The
-     * numbers are {@code 1..17} in the same order as
-     * {@code io.umbra.core.util.DomainTags} used to list its labels, so the mapping
-     * stays auditable. {@link UmbraStringDecryptor} and
-     * {@code UmbraIndyBootstrap} are self-contained templates (they must not
-     * reference this class), so they repeat the two/six numbers they need -
-     * {@code CryptoTest} round-trips both pairs through {@code Cipher} so the
-     * copies cannot drift.</p>
-     */
     public static final int K1 = 1;
     public static final int K2 = 2;
     public static final int K3 = 3;
@@ -260,7 +225,6 @@ public final class UmbraCrypto {
     public static final int K16 = 16;
     public static final int K17 = 17;
 
-    /** The 4-byte domain word a KDF prefixes its input with. */
     public static byte[] domain(int id) {
         return le32(id);
     }
@@ -427,6 +391,20 @@ public final class UmbraCrypto {
 
     public static byte[] entryKey(byte[] master, String label, byte[] nonce) {
         return hmacSha256(master, concat(utf8(label), nonce));
+    }
+
+    private static volatile java.io.File archiveFile;
+
+    public static void installArchive(java.net.URL location) {
+        try {
+            archiveFile = location == null ? null : new java.io.File(location.toURI());
+        } catch (Throwable ignored) {
+            archiveFile = null;
+        }
+    }
+
+    public static java.io.File archiveFile() {
+        return archiveFile;
     }
 
     public static byte[] nonceOf(byte[] envelope) {

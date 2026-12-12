@@ -3,19 +3,6 @@ package io.umbra.core.minecraft;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Result of scanning Mixin annotations in the class pool.
- *
- * <p>Mixin classes are patched into target classes at runtime by name and by
- * bytecode shape. Their own class/member names and the referenced target
- * members must survive obfuscation, and both sides must keep their method
- * bodies intact (injection points are matched against transformed bytecode).</p>
- *
- * <p>{@link #refmapFiles()} lists the Mixin refmaps that contributed keep rules
- * and {@link #refmapHits()} lists the references that were translated from the
- * pre-obfuscation name written in the annotation to the production name that
- * exists in the archive, as {@code owner#reference->production}.</p>
- */
 public final class MixinAnalysis {
 
     public static final MixinAnalysis EMPTY = new MixinAnalysis(
@@ -70,12 +57,10 @@ public final class MixinAnalysis {
         return notes;
     }
 
-    /** Refmap resources that were parsed and used, sorted. */
     public List<String> refmapFiles() {
         return refmapFiles;
     }
 
-    /** References kept by their refmap production name, sorted. */
     public List<String> refmapHits() {
         return refmapHits;
     }

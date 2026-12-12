@@ -8,21 +8,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Immutable view of the renamer's mapping, used by the archive-layout layer.
- *
- * <p>The renamer produces three global maps that are sufficient to rewrite
- * classes and resources at write time:</p>
- *
- * <ul>
- *   <li>internal class names ({@code a/b/C} to {@code x/y/Z}),</li>
- *   <li>method names keyed by {@code name + descriptor},</li>
- *   <li>field names keyed by {@code name + ":" + descriptor}.</li>
- * </ul>
- *
- * <p>Package moves are derived from the class map (consistent moves only). This
- * is what makes OSGi manifest headers and module descriptors rewritable.</p>
- */
 public final class ClassRenameMap {
 
     public static final ClassRenameMap EMPTY = new ClassRenameMap(

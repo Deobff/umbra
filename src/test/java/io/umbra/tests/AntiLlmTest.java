@@ -27,15 +27,6 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Regression covers for the anti-LLM pass.
- *
- * <p>The pass is a camouflage layer, and camouflage fails in ways that tests have
- * to pin down explicitly: generated members that do not look like renamed
- * program members, decoys that nobody references, decoys that all share one
- * shape, and call-site predicates a static analyser can fold away. Each check
- * below corresponds to one of those failure modes.</p>
- */
 public final class AntiLlmTest {
 
     private static int checks;
@@ -60,7 +51,7 @@ public final class AntiLlmTest {
             String name = decoy.name;
             check(name.matches("[A-Za-z][A-Za-z0-9]{1,9}"),
                     "decoy name looks generated: " + name);
-            check(!name.startsWith("s$") && !name.startsWith("z$") && !name.startsWith("a$"),
+            check(!name.startsWith("s$") && !name.startsWith("u$") && !name.startsWith("a$"),
                     "decoy name has no fixed prefix: " + name);
             check(!name.matches("(?i).*(expand|derive|mix|schedule|decode|inflate|parse|checksum)"
                             + ".*"),

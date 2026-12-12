@@ -5,16 +5,6 @@ import io.umbra.core.model.ClassPool;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Parses access wideners ({@code .accesswidener}, v1/v2) and Forge access
- * transformers ({@code META-INF/accesstransformer.cfg}).
- *
- * <p>Both formats reference classes and members by their original names, so
- * every entry becomes a keep rule ({@code owner}, {@code owner#name},
- * {@code owner#name(desc)}). The resource files themselves are preserved by the
- * mod-container downgrade. Invalid lines are skipped with a debug line; a
- * completely malformed file only produces a warning.</p>
- */
 final class AccessDetector {
 
     private static final Pattern DESCRIPTOR_TYPE = Pattern.compile("L([A-Za-z0-9_$/]+);");

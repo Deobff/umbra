@@ -48,35 +48,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * State-machine control-flow flattening.
- *
- * <p>Eligible methods are converted into a dispatcher loop over a random-state
- * variable. Every basic block gets a random-looking {@code int}/{@code long}
- * state constant; the state is decoded with {@code (state ^ key) * multiplier}
- * (an odd multiplier, so the mapping is a bijection modulo 2<sup>32</sup> or
- * 2<sup>64</sup>) and consumed by a {@code tableswitch} whose slot table is
- * padded with junk entries. Blocks are emitted in a shuffled order and the
- * original conditional branches become state selections, so the original CFG
- * shape is no longer visible in the bytecode.</p>
- *
- * <p>Correctness rules enforced by the implementation:</p>
- * <ul>
- *   <li>only blocks entering with an empty operand stack are dispatch targets;</li>
- *   <li>non-parameter locals are initialised to category-correct defaults before
- *       the dispatcher, and a method is skipped when two blocks use the same slot
- *       for incompatible categories;</li>
- *   <li>exception handlers are kept out of the dispatcher: exception table
- *       ranges and handler blocks stay in their original positions (blocks are
- *       emitted in original order whenever try/catch is present), so the handler
- *       ranges, handler entry frames ({@code stack = 1}) and precedence are
- *       untouched;</li>
- *   <li>switches become dispatched block transitions, preserving all targets;</li>
- *   <li>jsr/ret, unreachable or non-empty-stack block entries, oversized methods
- *       and incompatible local layouts fall back to the original method and are
- *       reported per skip category.</li>
- * </ul>
- */
 public final class ControlFlowFlatteningPass implements Pass {
 
     private static final String FLOW_ANNOTATION = "Lio/umbra/annotations/FlowObfuscation;";
@@ -920,12 +891,6 @@ public final class ControlFlowFlatteningPass implements Pass {
         return inverse;
     }
 
-    /**
-     * Follows the instruction list past pseudo nodes (labels, line numbers,
-     * stack map frames) that other passes append after a terminal instruction.
-     * Such a pseudo node has no analyzer frame, so using it as a block leader
-     * used to reject the whole method as unreachable.
-     */
     private static AbstractInsnNode firstRealInstruction(AbstractInsnNode node) {
         AbstractInsnNode cursor = node;
         while (cursor != null) {

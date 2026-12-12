@@ -10,26 +10,6 @@ import java.util.jar.JarFile;
 
 import io.umbra.core.runtime.crypto.UmbraCrypto;
 
-/**
- * Runtime mask derived from the native key root (injected template).
- *
- * <p>Tables emitted by the flow layer store <code>C ^ mask(slot)</code> instead of
- * a literal constant, and the patch that links two entries uses the same mask. An
- * attacker who reads the class sees a literal ciphertext and a call to
- * {@link #mask(int)}; without the native key root the mask cannot be evaluated
- * statically, so the constant stays hidden.</p>
- *
- * <p>The template is self-contained (JDK only). At run time it locates the
- * injected native loader by scanning the archive for the helper prefix, calls
- * <code>deriveKey(1, 0)</code> reflectively and caches the resulting 32-byte
- * root. The build side computes the same root and the same {@link #mix(byte[],
- * int)} function, so both sides bind to identical masks.</p>
- *
- * <p>A build that ships the native guard fails closed: if the root cannot be
- * resolved at run time the class initializer throws instead of silently
- * computing a different table. Builds without the native guard never inject this
- * class at all (they are reported as the static tier).</p>
- */
 public final class UmbraKeyRootMask {
 
     private static final String PREFIX = "@@PREFIX@@";
@@ -96,15 +76,19 @@ public final class UmbraKeyRootMask {
 
     private static byte[] nativeRoot() {
         try {
-            CodeSource source = UmbraKeyRootMask.class.getProtectionDomain().getCodeSource();
-            if (source == null) {
-                return null;
+            String path = System.getProperty("umbra.archive.path");
+            File file = path == null ? null : new File(path);
+            if (file == null || !file.isFile()) {
+                CodeSource source = UmbraKeyRootMask.class.getProtectionDomain().getCodeSource();
+                if (source == null) {
+                    return null;
+                }
+                URL location = source.getLocation();
+                if (location == null || !"file".equals(location.getProtocol())) {
+                    return null;
+                }
+                file = new File(location.toURI());
             }
-            URL location = source.getLocation();
-            if (location == null || !"file".equals(location.getProtocol())) {
-                return null;
-            }
-            File file = new File(location.toURI());
             if (!file.isFile()) {
                 return null;
             }
@@ -118,7 +102,8 @@ public final class UmbraKeyRootMask {
                 String self = UmbraKeyRootMask.class.getName();
                 while (entries.hasMoreElements()) {
                     String name = entries.nextElement().getName();
-                    if (!name.startsWith(PREFIX) || !name.endsWith(".class")) {
+                    if ((!name.startsWith(PREFIX) && !name.startsWith("UMP_"))
+                            || !name.endsWith(".class")) {
                         continue;
                     }
                     String binary = name.substring(0, name.length() - 6).replace('/', '.');

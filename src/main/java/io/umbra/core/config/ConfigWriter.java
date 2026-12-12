@@ -2,11 +2,6 @@ package io.umbra.core.config;
 
 import java.util.List;
 
-/**
- * Serializes a {@link UmbraConfig} into the YAML schema understood by
- * {@link ConfigLoader}. Used by the GUI's "Save configuration" action so that
- * GUI-authored settings can be replayed from the command line.
- */
 public final class ConfigWriter {
 
     private ConfigWriter() {
@@ -22,9 +17,7 @@ public final class ConfigWriter {
                 : toStrings(config.libraries()));
         list(out, "keep", config.keep().toArray(new String[0]));
         list(out, "softKeep", config.softKeep().toArray(new String[0]));
-        line(out, 0, "seed", String.valueOf(config.seed()));
         line(out, 0, "preserveTimestamps", String.valueOf(config.preserveTimestamps()));
-        line(out, 0, "dryRun", String.valueOf(config.dryRun()));
         line(out, 0, "preset", quote(config.preset()));
         line(out, 0, "keepPublicApi", String.valueOf(config.keepPublicApi()));
         line(out, 0, "softKeepPublicApi", String.valueOf(config.softKeepPublicApi()));
@@ -125,17 +118,7 @@ public final class ConfigWriter {
         out.append("parameterObfuscation:\n");
         line(out, 2, "enabled", String.valueOf(config.parameterObfuscation().enabled()));
 
-        UmbraConfig.LicenseOptions license = config.license();
-        out.append("license:\n");
-        line(out, 2, "enabled", String.valueOf(license.enabled()));
-        line(out, 2, "file", quote(license.file()));
-        line(out, 2, "publicKey", quote(license.publicKey()));
-        line(out, 2, "require", String.valueOf(license.require()));
-        line(out, 2, "server", quote(license.server()));
-        out.append("  features:\n");
-        for (String feature : license.requiredFeatures()) {
-            out.append("    - ").append(quote(feature)).append('\n');
-        }
+
 
         out.append("resources:\n");
         line(out, 2, "rewriteContent", String.valueOf(config.resources().rewriteContent()));
@@ -175,24 +158,6 @@ public final class ConfigWriter {
         line(out, 2, "wrapperLayers", String.valueOf(antiLlm.wrapperLayers()));
         line(out, 2, "maxWrappedMethodsPerClass", String.valueOf(antiLlm.maxWrappedMethodsPerClass()));
         line(out, 2, "shieldVirtualization", String.valueOf(antiLlm.shieldVirtualization()));
-
-        UmbraConfig.AuthGateOptions gate = config.authGate();
-        out.append("authGate:\n");
-        line(out, 2, "enabled", String.valueOf(gate.enabled()));
-        line(out, 2, "server", quote(gate.server()));
-        line(out, 2, "software", quote(gate.software()));
-        line(out, 2, "title", quote(gate.title()));
-        line(out, 2, "register", String.valueOf(gate.allowRegister()));
-        line(out, 2, "cacheFile", quote(gate.cacheFile()));
-        line(out, 2, "timeoutMs", String.valueOf(gate.timeoutMs()));
-        if (gate.entryPoints().isEmpty()) {
-            out.append("  entryPoints: []\n");
-        } else {
-            out.append("  entryPoints:\n");
-            for (String entry : gate.entryPoints()) {
-                out.append("    - ").append(quote(entry)).append('\n');
-            }
-        }
 
         out.append("protection:\n");
         line(out, 2, "antiDebug", String.valueOf(config.antiDebug()));

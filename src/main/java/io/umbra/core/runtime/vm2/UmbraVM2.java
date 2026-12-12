@@ -14,36 +14,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Hardened stack-machine interpreter for bytecode virtualized by Umbra's VM2
- * engine. This class is a runtime <b>template</b>: {@code VirtualizationPass}
- * copies it into the protected program under a random synthetic name and
- * remaps its self references. It must therefore stay completely self-contained
- * (JDK only, no nested/anonymous classes, no invokedynamic, Java 8 level).
- *
- * <h3>Execution model</h3>
- *
- * <p>A payload is a number of encrypted {@code int[]} blocks plus a small
- * {@code int[]} header (see {@code Vm2Format} in the obfuscator for the exact
- * layout). The first call decrypts, verifies and decodes the payload once; the
- * decoded state is cached and shared by all threads, while stacks and local
- * variable arrays are per execution (pooled per thread). The dispatch loop is a
- * single computed {@code switch} over the real JVM opcode numbers, with the
- * opcodes looked up through a per-program permutation table.</p>
- *
- * <p>Values live in two parallel stacks: a {@code long[]} for primitive values
- * (int/float stored as raw bits, long/double as raw 64 bit values) and an
- * {@code Object[]} for references, plus a per-slot width array so that the
- * {@code dup}/{@code pop2} family keeps exact JVM semantics without boxing.
- * Wide values occupy a single interpreter slot and are marked by width 2 in the
- * JVM's terms.</p>
- *
- * <p>Exceptions thrown by interpreted instructions are matched against the
- * translated handler table (start/end pc, catch type, target) exactly like the
- * JVM; finally blocks are ordinary translated catch-all handlers. When nothing
- * matches, the throwable is rethrown with {@code sneakyThrow}, so callers see
- * the original exception type without wrapping.</p>
- */
 public final class UmbraVM2 {
 
     private UmbraVM2() {
@@ -186,12 +156,43 @@ public final class UmbraVM2 {
         throw new IllegalStateException("VM2 interpreter entry is missing");
     }
 
+    public static int payloadHash(int[] meta, int[] map, int[][] blocks) {
+        int hash = 1;
+        if (meta != null) for (int i = 0; i < meta.length; i++) hash = 31 * hash + meta[i];
+        if (map != null) for (int i = 0; i < map.length; i++) hash = 31 * hash + map[i];
+        if (blocks != null) {
+            for (int b = 0; b < blocks.length; b++) {
+                int[] block = blocks[b];
+                if (block == null) continue;
+                for (int i = 0; i < block.length; i++) hash = 31 * hash + block[i];
+            }
+        }
+        return hash ^ 0x5F3759DF;
+    }
+
     public static Object run(int[] meta, int[] map, int[][] blocks, Object[] locals) {
+        return run(meta, map, blocks, locals, 0);
+    }
+
+    public static Object run(int[] meta, int[] map, int[][] blocks, Object[] locals, int expected) {
+        guardCaller();
+        if (expected != 0 && payloadHash(meta, map, blocks) != expected) {
+            throw new IllegalStateException("vm payload integrity");
+        }
+        try {
+            return execute(meta, map, blocks, locals);
+        } finally {
+            wipeState(meta, blocks);
+        }
+    }
+
+    private static Object execute(int[] meta, int[] map, int[][] blocks, Object[] locals) {
         Object[] state = stateFor(meta, map, blocks);
         int[] code = (int[]) state[STATE_CODE];
         int[] ops = (int[]) state[STATE_OPS];
         Object[] consts = (Object[]) state[STATE_CONSTS];
-        String[] refs = (String[]) state[STATE_REFS];
+        byte[][] refs = (byte[][]) ((Object[]) state[STATE_REFS])[0];
+        byte[] refMasks = (byte[]) ((Object[]) state[STATE_REFS])[1];
         int[] handlers = (int[]) state[STATE_HANDLERS];
         int[] info = (int[]) state[STATE_INFO];
         int[] kinds = (int[]) state[STATE_KINDS];
@@ -229,12 +230,16 @@ public final class UmbraVM2 {
         }
 
         int sp = stackBase;
-        int pc = 0;
+        int[] pcOfState = pcMap(code.length, meta[7]);
+        int[] stateOfPc = stateMap(code.length, meta[7]);
+        int vmState = stateOfPc[0];
+        int currentPc = 0;
         try {
             while (true) {
                 try {
                     while (true) {
-                        int p = pc;
+                        int p = pcOfState[vmState];
+                        currentPc = p;
                         if (p < 0 || p >= code.length) {
                             throw new IllegalStateException("vm pc out of range: " + p
                                     + " of " + code.length);
@@ -254,75 +259,92 @@ public final class UmbraVM2 {
                         }
 
                         int op = semantics[ops[p++]];
+                        if (op >= 240 && op <= 245) {
+                            int b = (int) ns[--sp];
+                            int a = (int) ns[--sp];
+                            int value;
+                            switch (op) {
+                                case 240: value = a + b; break;
+                                case 241: value = a - (-b); break;
+                                case 242: value = (a ^ b) + 2 * (a & b); break;
+                                case 243: value = a - b; break;
+                                case 244: value = a + (~b) + 1; break;
+                                default: value = a + (-b); break;
+                            }
+                            ns[sp++] = value;
+                            ws[sp - 1] = 1;
+                            vmState = stateOfPc[p];
+                            continue;
+                        }
 
                         if (op >= SUPER_BASE && op <= SUPER_LAST) {
-                            long packed = vmSuper(op, code, p, ns, rs, ws, nl, rl, refs,
+                            long packed = vmSuper(op, code, p, ns, rs, ws, nl, rl, pcOfState, refs, refMasks,
                                     refCache, sp);
                             sp = (int) packed;
-                            pc = (int) (packed >>> 32);
+                            vmState = stateOfPc[(int) (packed >>> 32)];
                             continue;
                         }
 
                         if (op >= 87 && op <= 95) {
                             sp = vmStack(op, ns, rs, ws, sp);
-                            pc = p;
+                            vmState = stateOfPc[p];
                             continue;
                         }
                         if ((op >= 96 && op <= 131) || (op >= 133 && op <= 152)) {
                             sp = vmNumeric(op, ns, ws, sp);
-                            pc = p;
+                            vmState = stateOfPc[p];
                             continue;
                         }
                         if (op >= 46 && op <= 53) {
                             sp = vmArrayLoad(op, ns, rs, ws, sp);
-                            pc = p;
+                            vmState = stateOfPc[p];
                             continue;
                         }
                         if (op >= 79 && op <= 86) {
                             sp = vmArrayStore(op, ns, rs, sp);
-                            pc = p;
+                            vmState = stateOfPc[p];
                             continue;
                         }
                         switch (op) {
                             case 0:
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 1:
                                 rs[sp] = null;
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 2: case 3: case 4: case 5: case 6: case 7: case 8:
 
                                 ns[sp] = op - 3;
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 9: case 10:
                                 ns[sp] = op - 9;
                                 ws[sp] = 2;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 11: case 12: case 13:
                                 ns[sp] = Float.floatToRawIntBits(op - 11);
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 14: case 15:
                                 ns[sp] = Double.doubleToRawLongBits(op - 14);
                                 ws[sp] = 2;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 16: case 17:
                                 ns[sp] = code[p++];
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 18: {
                                 Object value = consts[code[p++]];
@@ -349,144 +371,144 @@ public final class UmbraVM2 {
                                     ws[sp] = 1;
                                 }
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 21:
                                 ns[sp] = nl[code[p++]];
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 22:
                                 ns[sp] = nl[code[p++]];
                                 ws[sp] = 2;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 23:
                                 ns[sp] = (int) nl[code[p++]];
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 24:
                                 ns[sp] = nl[code[p++]];
                                 ws[sp] = 2;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 25:
                                 rs[sp] = rl[code[p++]];
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 54:
                                 nl[code[p++]] = ns[--sp];
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 55:
                                 nl[code[p++]] = ns[--sp];
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 56:
                                 nl[code[p++]] = (int) ns[--sp];
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 57:
                                 nl[code[p++]] = ns[--sp];
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 58:
                                 rl[code[p++]] = rs[--sp];
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             case 132: {
                                 int var = code[p++];
                                 int delta = code[p++];
                                 nl[var] = (int) nl[var] + delta;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 153:
-                                pc = ((int) ns[--sp]) == 0 ? code[p] : p + 1;
+                                vmState = stateOfPc[((int) ns[--sp]) == 0 ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             case 154:
-                                pc = ((int) ns[--sp]) != 0 ? code[p] : p + 1;
+                                vmState = stateOfPc[((int) ns[--sp]) != 0 ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             case 155:
-                                pc = ((int) ns[--sp]) < 0 ? code[p] : p + 1;
+                                vmState = stateOfPc[((int) ns[--sp]) < 0 ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             case 156:
-                                pc = ((int) ns[--sp]) >= 0 ? code[p] : p + 1;
+                                vmState = stateOfPc[((int) ns[--sp]) >= 0 ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             case 157:
-                                pc = ((int) ns[--sp]) > 0 ? code[p] : p + 1;
+                                vmState = stateOfPc[((int) ns[--sp]) > 0 ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             case 158:
-                                pc = ((int) ns[--sp]) <= 0 ? code[p] : p + 1;
+                                vmState = stateOfPc[((int) ns[--sp]) <= 0 ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             case 159: {
                                 int b = (int) ns[--sp];
                                 int a = (int) ns[--sp];
-                                pc = a == b ? code[p] : p + 1;
+                                vmState = stateOfPc[a == b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 160: {
                                 int b = (int) ns[--sp];
                                 int a = (int) ns[--sp];
-                                pc = a != b ? code[p] : p + 1;
+                                vmState = stateOfPc[a != b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 161: {
                                 int b = (int) ns[--sp];
                                 int a = (int) ns[--sp];
-                                pc = a < b ? code[p] : p + 1;
+                                vmState = stateOfPc[a < b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 162: {
                                 int b = (int) ns[--sp];
                                 int a = (int) ns[--sp];
-                                pc = a >= b ? code[p] : p + 1;
+                                vmState = stateOfPc[a >= b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 163: {
                                 int b = (int) ns[--sp];
                                 int a = (int) ns[--sp];
-                                pc = a > b ? code[p] : p + 1;
+                                vmState = stateOfPc[a > b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 164: {
                                 int b = (int) ns[--sp];
                                 int a = (int) ns[--sp];
-                                pc = a <= b ? code[p] : p + 1;
+                                vmState = stateOfPc[a <= b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 165: {
                                 Object b = rs[--sp];
                                 Object a = rs[--sp];
-                                pc = a == b ? code[p] : p + 1;
+                                vmState = stateOfPc[a == b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 166: {
                                 Object b = rs[--sp];
                                 Object a = rs[--sp];
-                                pc = a != b ? code[p] : p + 1;
+                                vmState = stateOfPc[a != b ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             }
                             case 167:
-                                pc = code[p];
+                                vmState = stateOfPc[branchTarget(pcOfState, code[p])];
                                 break;
                             case 170: {
-                                int dflt = code[p++];
+                                int dflt = branchTarget(pcOfState, code[p++]);
                                 int low = code[p++];
                                 int high = code[p++];
                                 int key = (int) ns[--sp];
                                 if (key < low || key > high) {
-                                    pc = dflt;
+                                    vmState = stateOfPc[dflt];
                                 } else {
-                                    pc = code[p + (key - low)];
+                                    vmState = stateOfPc[branchTarget(pcOfState, code[p + (key - low)])];
                                 }
                                 break;
                             }
@@ -497,7 +519,7 @@ public final class UmbraVM2 {
                                 int found = dflt;
                                 for (int i = 0; i < pairs; i++) {
                                     int match = code[p++];
-                                    int target = code[p++];
+                                    int target = branchTarget(pcOfState, code[p++]);
                                     if (match == key) {
                                         found = target;
                                         for (int j = i + 1; j < pairs; j++) {
@@ -506,7 +528,7 @@ public final class UmbraVM2 {
                                         break;
                                     }
                                 }
-                                pc = found;
+                                vmState = stateOfPc[found];
                                 break;
                             }
                             case 172:
@@ -522,55 +544,55 @@ public final class UmbraVM2 {
                             case 177:
                                 return null;
                             case 178: {
-                                Object[] holder = fieldFor(refs[code[p++]]);
+                                Object[] holder = fieldFor(ref(refs, refMasks, code[p++]));
                                 Field field = (Field) holder[0];
                                 char sort = ((Character) holder[1]).charValue();
                                 Object value = getFieldValue(field);
                                 sp = pushValue(ns, rs, ws, sp, sort, value);
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 179: {
-                                Object[] holder = fieldFor(refs[code[p++]]);
+                                Object[] holder = fieldFor(ref(refs, refMasks, code[p++]));
                                 Field field = (Field) holder[0];
                                 char sort = ((Character) holder[1]).charValue();
                                 sp = storeField(field, sort, null, ns, rs, ws, sp);
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 180: {
-                                Object[] holder = fieldFor(refs[code[p++]]);
+                                Object[] holder = fieldFor(ref(refs, refMasks, code[p++]));
                                 Field field = (Field) holder[0];
                                 char sort = ((Character) holder[1]).charValue();
                                 Object receiver = rs[--sp];
                                 Object value = getFieldValue(field, receiver);
                                 sp = pushValue(ns, rs, ws, sp, sort, value);
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 181: {
-                                Object[] holder = fieldFor(refs[code[p++]]);
+                                Object[] holder = fieldFor(ref(refs, refMasks, code[p++]));
                                 Field field = (Field) holder[0];
                                 char sort = ((Character) holder[1]).charValue();
                                 Object receiver = rs[sp - 2];
                                 sp = storeField(field, sort, receiver, ns, rs, ws, sp);
                                 sp--;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 182: case 183: case 184: case 185:
-                                sp = invoke(refs, refCache, code[p++], op, ns, rs, ws, sp, rl);
-                                pc = p;
+                                sp = invoke(refs, refMasks, refCache, code[p++], op, ns, rs, ws, sp, rl);
+                                vmState = stateOfPc[p];
                                 break;
                             case 186:
                                 throw new IllegalStateException("vm: invokedynamic is not supported");
                             case 187: {
-                                String token = typeTokenFromRef(refs[code[p++]]);
+                                String token = typeTokenFromRef(ref(refs, refMasks, code[p++]));
                                 Object[] marker = new Object[] { resolveInternal(token) };
                                 rs[sp] = marker;
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 188: {
@@ -579,16 +601,16 @@ public final class UmbraVM2 {
                                 rs[sp] = newArray(type, length);
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 189: {
-                                String token = typeTokenFromRef(refs[code[p++]]);
+                                String token = typeTokenFromRef(ref(refs, refMasks, code[p++]));
                                 int length = (int) ns[--sp];
                                 rs[sp] = Array.newInstance(resolveInternal(token), length);
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 190: {
@@ -596,7 +618,7 @@ public final class UmbraVM2 {
                                 rs[sp - 1] = null;
                                 ns[sp - 1] = Array.getLength(array);
                                 ws[sp - 1] = 1;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 191: {
@@ -605,34 +627,34 @@ public final class UmbraVM2 {
                                     throw new NullPointerException();
                                 }
                                 sneakyThrow((Throwable) throwable);
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 192: {
-                                String token = typeTokenFromRef(refs[code[p++]]);
+                                String token = typeTokenFromRef(ref(refs, refMasks, code[p++]));
                                 Object value = rs[sp - 1];
                                 if (value != null && !resolveInternal(token).isInstance(value)) {
                                     throw new ClassCastException(value.getClass().getName()
                                             + " cannot be cast to " + token);
                                 }
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 193: {
-                                String token = typeTokenFromRef(refs[code[p++]]);
+                                String token = typeTokenFromRef(ref(refs, refMasks, code[p++]));
                                 Object value = rs[--sp];
                                 rs[sp] = null;
                                 ns[sp] = resolveInternal(token).isInstance(value) ? 1 : 0;
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 194: case 195:
                                 throw new IllegalStateException(
                                         "vm: monitor instructions are not supported");
                             case 197: {
-                                String token = typeTokenFromRef(refs[code[p++]]);
+                                String token = typeTokenFromRef(ref(refs, refMasks, code[p++]));
                                 int dims = code[p++];
                                 int[] sizes = new int[dims];
                                 for (int i = dims - 1; i >= 0; i--) {
@@ -641,14 +663,14 @@ public final class UmbraVM2 {
                                 rs[sp] = Array.newInstance(elementType(token), sizes);
                                 ws[sp] = 1;
                                 sp++;
-                                pc = p;
+                                vmState = stateOfPc[p];
                                 break;
                             }
                             case 198:
-                                pc = rs[--sp] == null ? code[p] : p + 1;
+                                vmState = stateOfPc[rs[--sp] == null ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             case 199:
-                                pc = rs[--sp] != null ? code[p] : p + 1;
+                                vmState = stateOfPc[rs[--sp] != null ? branchTarget(pcOfState, code[p]) : p + 1];
                                 break;
                             default:
                                 throw new IllegalStateException(
@@ -658,13 +680,14 @@ public final class UmbraVM2 {
                 } catch (Throwable thrown) {
                     int target = -1;
                     for (int h = 0; h < handlers.length; h += 4) {
-                        if (pc < handlers[h] || pc >= handlers[h + 1]) {
+                        if (currentPc < branchTarget(pcOfState, handlers[h])
+                            || currentPc >= branchTarget(pcOfState, handlers[h + 1])) {
                             continue;
                         }
                         int typeRef = handlers[h + 2];
                         if (typeRef < 0
-                                || resolveInternal(typeTokenFromRef(refs[typeRef])).isInstance(thrown)) {
-                            target = handlers[h + 3];
+                                || resolveInternal(typeTokenFromRef(ref(refs, refMasks, typeRef))).isInstance(thrown)) {
+                            target = branchTarget(pcOfState, handlers[h + 3]);
                             break;
                         }
                     }
@@ -675,7 +698,7 @@ public final class UmbraVM2 {
                     sp = stackBase + 1;
                     rs[stackBase] = thrown;
                     ws[stackBase] = 1;
-                    pc = target;
+                    vmState = stateOfPc[target];
                 }
             }
         } finally {
@@ -1197,7 +1220,7 @@ public final class UmbraVM2 {
     }
 
     private static long vmSuper(int op, int[] code, int p, long[] ns, Object[] rs, byte[] ws,
-                                long[] nl, Object[] rl, String[] refs, Object[] refCache, int sp) {
+                                long[] nl, Object[] rl, int[] pcOfState, byte[][] refs, byte[] refMasks, Object[] refCache, int sp) {
         switch (op) {
             case SUPER_IADD_LL:
             case SUPER_ISUB_LL:
@@ -1240,7 +1263,7 @@ public final class UmbraVM2 {
                     case SUPER_IF_ICMPGT_LL: taken = a > b; break;
                     default: taken = a <= b; break;
                 }
-                return pack(sp, taken ? code[p + 2] : p + 3);
+                return pack(sp, taken ? (branchTarget(pcOfState, code[p + 2])) : p + 3);
             }
             case SUPER_LADD_LL:
             case SUPER_LSUB_LL:
@@ -1264,7 +1287,7 @@ public final class UmbraVM2 {
                 return pack(sp + 1, p + 2);
             }
             case SUPER_ALOAD_GETFIELD: {
-                Object[] holder = fieldFor(refs[code[p + 1]]);
+                Object[] holder = fieldFor(ref(refs, refMasks, code[p + 1]));
                 Field field = (Field) holder[0];
                 char sort = ((Character) holder[1]).charValue();
                 Object receiver = rl[code[p]];
@@ -1282,7 +1305,7 @@ public final class UmbraVM2 {
                     throw new IllegalStateException(
                             "vm: call id out of range (" + id + ")");
                 }
-                int next = invoke(refs, refCache, id, code[p], ns, rs, ws, sp, rl);
+                int next = invoke(refs, refMasks, refCache, id, code[p], ns, rs, ws, sp, rl);
                 return pack(next, p + 1);
             }
             case SUPER_CALL_LOCAL: {
@@ -1292,7 +1315,7 @@ public final class UmbraVM2 {
                     throw new IllegalStateException(
                             "vm: call id out of range (" + id + ")");
                 }
-                int next = invoke(refs, refCache, id, code[p], ns, rs, ws, sp, rl);
+                int next = invoke(refs, refMasks, refCache, id, code[p], ns, rs, ws, sp, rl);
                 return pack(next, p + 2);
             }
             default:
@@ -1474,6 +1497,57 @@ public final class UmbraVM2 {
     private static final java.util.concurrent.ConcurrentHashMap<Object, Long> STATE_STAMPS =
             new java.util.concurrent.ConcurrentHashMap<Object, Long>();
     private static volatile long stateSweptAt;
+
+    private static void guardCaller() {
+        StackTraceElement[] trace = new Throwable().getStackTrace();
+        for (int i = 1; i < trace.length; i++) {
+            String name = trace[i].getClassName();
+            if (name.equals(UmbraVM2.class.getName())) continue;
+            if (name.startsWith("java.lang.reflect.")
+                    || name.startsWith("jdk.internal.reflect.")
+                    || name.startsWith("sun.reflect.")) {
+                throw new IllegalStateException("reflective VM access");
+            }
+            break;
+        }
+    }
+
+    private static String ref(byte[][] refs, byte[] masks, int index) {
+        if (index < 0 || index >= refs.length) return null;
+        byte[] plain = refs[index].clone();
+        for (int i = 0; i < plain.length; i++) plain[i] ^= masks[index];
+        String value = new String(plain, java.nio.charset.StandardCharsets.UTF_8);
+        java.util.Arrays.fill(plain, (byte) 0);
+        return value;
+    }
+
+    private static void wipeState(int[] meta, int[][] blocks) {
+        Object key = meta != null ? meta : blocks;
+        Object[] state = (Object[]) STATES.remove(key);
+        STATE_STAMPS.remove(key);
+        if (state == null) return;
+        int[] code = (int[]) state[STATE_CODE];
+        if (code != null) java.util.Arrays.fill(code, 0);
+        int[] ops = (int[]) state[STATE_OPS];
+        if (ops != null) java.util.Arrays.fill(ops, 0);
+        int[] semantics = (int[]) state[STATE_SEMANTICS];
+        if (semantics != null) java.util.Arrays.fill(semantics, 0);
+        Object[] consts = (Object[]) state[STATE_CONSTS];
+        if (consts != null) java.util.Arrays.fill(consts, null);
+        Object refState = state[STATE_REFS];
+        if (refState instanceof Object[]) {
+            Object[] refs = (Object[]) refState;
+            if (refs.length > 0 && refs[0] instanceof byte[][]) {
+                byte[][] data = (byte[][]) refs[0];
+                for (int i = 0; i < data.length; i++) {
+                    if (data[i] != null) java.util.Arrays.fill(data[i], (byte) 0);
+                }
+            }
+            if (refs.length > 1 && refs[1] instanceof byte[]) {
+                java.util.Arrays.fill((byte[]) refs[1], (byte) 0);
+            }
+        }
+    }
 
     private static Object[] stateFor(int[] meta, int[] map, int[][] blocks) {
 
@@ -1670,7 +1744,9 @@ public final class UmbraVM2 {
                     throw tampered("constant tag");
             }
         }
-        String[] refs = new String[refCount];
+        byte[][] refs = new byte[refCount][];
+        byte[] refMasks = new byte[refCount];
+        java.util.Random refRandom = new java.util.Random();
         for (int i = 0; i < refCount; i++) {
             int length = plain[cursor++];
             if (length < 0 || cursor + length > plain.length) {
@@ -1680,7 +1756,11 @@ public final class UmbraVM2 {
             for (int c = 0; c < length; c++) {
                 chars[c] = (char) plain[cursor++];
             }
-            refs[i] = new String(chars);
+            byte[] encoded = new String(chars).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            refMasks[i] = (byte) (refRandom.nextInt(255) + 1);
+            for (int c = 0; c < encoded.length; c++) encoded[c] ^= refMasks[i];
+            refs[i] = encoded;
+            java.util.Arrays.fill(chars, '\0');
         }
         int[] handlers = new int[handlerCount * 4];
         for (int i = 0; i < handlers.length; i++) {
@@ -1749,7 +1829,7 @@ public final class UmbraVM2 {
         state[STATE_CODE] = code;
         state[STATE_OPS] = ops;
         state[STATE_CONSTS] = consts;
-        state[STATE_REFS] = refs;
+        state[STATE_REFS] = new Object[] { refs, refMasks };
         state[STATE_HANDLERS] = handlers;
         state[STATE_INFO] = new int[] { maxLocals, argSlots, stackHint, flags,
                 (int) (key >>> 40) };
@@ -1816,6 +1896,41 @@ public final class UmbraVM2 {
             hash *= 0x01000193;
         }
         return hash;
+    }
+
+    private static int[] pcMap(int length, int seed) {
+        int[] perm = new int[length];
+        for (int i = 0; i < length; i++) perm[i] = i;
+        java.util.Random random = new java.util.Random(seed);
+        for (int i = length - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int value = perm[i];
+            perm[i] = perm[j];
+            perm[j] = value;
+        }
+        int[] inverse = new int[length];
+        for (int i = 0; i < length; i++) inverse[perm[i]] = i;
+        return inverse;
+    }
+
+    private static int[] stateMap(int length, int seed) {
+        int[] perm = new int[length];
+        for (int i = 0; i < length; i++) perm[i] = i;
+        java.util.Random random = new java.util.Random(seed);
+        for (int i = length - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int value = perm[i];
+            perm[i] = perm[j];
+            perm[j] = value;
+        }
+        return perm;
+    }
+
+    private static int branchTarget(int[] pcOfState, int state) {
+        if (state < 0 || state >= pcOfState.length) {
+            throw new IllegalStateException("vm branch state out of range: " + state);
+        }
+        return pcOfState[state];
     }
 
     private static long runOuterProgram(int[] program, long key1, int salt, int plainLen,
@@ -1937,9 +2052,9 @@ public final class UmbraVM2 {
         };
     }
 
-    private static int invoke(String[] refs, Object[] refCache, int refIndex, int opcode,
+    private static int invoke(byte[][] refs, byte[] refMasks, Object[] refCache, int refIndex, int opcode,
                               long[] ns, Object[] rs, byte[] ws, int sp, Object[] rl) {
-        Object[] info = invokeInfo(refs, refCache, refIndex, opcode);
+        Object[] info = invokeInfo(refs, refMasks, refCache, refIndex, opcode);
         char[] argChars = (char[]) info[INFO_ARGS];
         int argumentCount = argChars.length;
         Object[] args = argumentCount == 0 ? NO_ARGS : new Object[argumentCount];
@@ -1993,15 +2108,15 @@ public final class UmbraVM2 {
             sneakyThrow(e.getCause());
             return sp;
         } catch (IllegalAccessException e) {
-            throw new IllegalStateException("vm cannot access " + refs[refIndex], e);
+            throw new IllegalStateException("vm cannot access " + ref(refs, refMasks, refIndex), e);
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("vm argument mismatch for " + refs[refIndex], e);
+            throw new IllegalStateException("vm argument mismatch for " + ref(refs, refMasks, refIndex), e);
         } catch (InstantiationException e) {
-            throw new IllegalStateException("vm cannot instantiate " + refs[refIndex], e);
+            throw new IllegalStateException("vm cannot instantiate " + ref(refs, refMasks, refIndex), e);
         }
     }
 
-    private static Object[] invokeInfo(String[] refs, Object[] refCache, int refIndex, int opcode) {
+    private static Object[] invokeInfo(byte[][] refs, byte[] refMasks, Object[] refCache, int refIndex, int opcode) {
         Object cached = refCache[refIndex];
         if (cached != null) {
             Object[] info = (Object[]) cached;
@@ -2009,7 +2124,7 @@ public final class UmbraVM2 {
                 return info;
             }
         }
-        String ref = refs[refIndex];
+        String ref = ref(refs, refMasks, refIndex);
         int first = ref.indexOf('|');
         int second = ref.indexOf('|', first + 1);
         int third = ref.indexOf('|', second + 1);

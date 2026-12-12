@@ -31,34 +31,6 @@ import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
-/**
- * Loads every class from an output archive without initializing it, forcing the
- * JVM to link (and therefore verify) the bytecode, and performs layout-aware
- * structural checks on the produced archive.
- *
- * <p>The verifier understands the layouts Umbra can write:</p>
- *
- * <ul>
- *   <li>flat JARs: classes at the root;</li>
- *   <li>Spring Boot fat JARs: classes under {@code BOOT-INF/classes/}, nested
- *       libraries under {@code BOOT-INF/lib/} (extracted to a temporary
- *       classpath so application classes can link their dependencies);</li>
- *   <li>WARs: classes under {@code WEB-INF/classes/}, libraries under
- *       {@code WEB-INF/lib/};</li>
- *   <li>multi-release entries: every {@code META-INF/versions/N/} class is
- *       parsed and checked for a consistent entry path/binary name, a matching
- *       {@code Multi-Release: true} attribute and a class-file version that the
- *       JVM will accept for that directory;</li>
- *   <li>module descriptors: base and versioned {@code module-info.class} files
- *       are parsed as module attributes and must declare one consistent module
- *       name.</li>
- * </ul>
- *
- * <p>Layout-destroying post-processors are caught structurally: a manifest that
- * declares a Spring Boot loader while no {@code BOOT-INF/classes/} entries
- * remain is an error, and manifest entry points that reference missing classes
- * are errors.</p>
- */
 public final class UmbraVerifier {
 
     private static final String BOOT_CLASSES = "BOOT-INF/classes/";
@@ -243,10 +215,7 @@ public final class UmbraVerifier {
             }
             String expectedPath = expectedEntryPath(expectedName, entryName, report.layout);
             if (!expectedPath.equals(entryName)) {
-                // The entry path does not name the class inside the file, so the JVM can
-                // never load it from here: it is payload data (code generator templates
-                // and the like) that Umbra keeps byte-identical on purpose. Reporting it
-                // as a verification failure would fail a faithful archive.
+
                 report.notes.add(entryName + ": payload data, the path does not name the class "
                         + expectedName + " (kept byte-identical, not linked)");
                 report.skippedAsPayload++;
@@ -328,9 +297,7 @@ public final class UmbraVerifier {
                             && report.classPrefix.length() > 0
                             && entryName.equals(report.classPrefix + relative);
                     if (!entryName.equals(relative) && !prefixedEntry) {
-                        // The archive cannot load this class from the path it sits at, so it
-                        // is payload data (code generator templates); linking it would only
-                        // turn into an error for a file the JVM never reads.
+
                         report.notes.add(entryName + ": payload data (the path does not name the "
                                 + "class); not linked");
                         report.skippedAsPayload++;
@@ -673,7 +640,6 @@ public final class UmbraVerifier {
             return skippedByVersion;
         }
 
-        /** Class files whose path does not name them: payload data, never linked. */
         public int skippedAsPayload() {
             return skippedAsPayload;
         }

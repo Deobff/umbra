@@ -1,11 +1,5 @@
 package io.umbra.core.jni.payload;
 
-/**
- * The {@code 1 << (lc + lp)} literal subcoders plus their reset.
- *
- * <p>the reference implementation names this class {@code DistanceDecoder} although it holds the
- * literal coders; the name is kept so the port stays line-by-line comparable.</p>
- */
 final class DistanceDecoder extends DistanceParams {
 
     final BitTreeDecoder[] subcoders;

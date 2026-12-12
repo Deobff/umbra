@@ -15,22 +15,8 @@ import javafx.scene.layout.CornerRadii;
 import javafx.scene.paint.Color;
 import javafx.util.Duration;
 
-/**
- * Button with the vfx "fusion" behaviour: the resting skin is a flat raised
- * rectangle with a hairline border, and on hover an accent border fades in over
- * 150 ms instead of the whole button changing colour.
- *
- * <p>Why animate the border instead of the background: the background lift alone
- * reads as a generic web button, while a border that lights up in the accent
- * colour is the cue vfx uses to say "this control is armed". The fade is short
- * because the button is pressed tens of times a day.</p>
- *
- * <p>Background, text colour and the pressed state stay in the stylesheet
- * ({@code .ux-fusion}), so a theme change does not have to touch this class.</p>
- */
 class FusionButton extends Button {
 
-    /** 0 = resting border, 1 = full accent border. */
     private final DoubleProperty heat = new SimpleDoubleProperty(0);
     private final Timeline fade = new Timeline();
 

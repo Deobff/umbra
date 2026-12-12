@@ -3,930 +3,985 @@ package io.umbra.core.pass.impl;
 import io.umbra.core.api.Pass;
 import io.umbra.core.api.PassContext;
 import io.umbra.core.config.UmbraConfig;
+import io.umbra.core.config.UmbraConfig.RenamerOptions;
 import io.umbra.core.engine.MappingSet;
+import io.umbra.core.enterprise.MappingReader;
 import io.umbra.core.model.ClassInfo;
 import io.umbra.core.model.ClassPool;
 import io.umbra.core.model.Hierarchy;
+import io.umbra.core.model.ClassInfo.Source;
+import io.umbra.core.model.ClassPool.Resource;
 import io.umbra.core.modern.ModernBytecodeSupport;
+import io.umbra.core.modern.ModernBytecodeSupport.Report;
 import io.umbra.core.rules.Glob;
 import io.umbra.core.rules.RuleSet;
 import io.umbra.core.util.DecoyNames;
+import io.umbra.core.util.Jars;
 import io.umbra.core.util.MappingWriter;
 import io.umbra.core.util.NameGenerator;
-import io.umbra.core.util.Jars;
-import org.objectweb.asm.Opcodes;
+import io.umbra.core.util.UnicodeAlphabets;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.Map.Entry;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
-import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
-import java.io.IOException;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
-/**
- * Renames classes, methods and fields and rewrites every reference.
- *
- * <p>Method and field names are mapped globally by {@code name + descriptor},
- * which automatically keeps override families consistent. Names declared in
- * kept classes, library overrides, JNI natives and serialization hooks are
- * pinned. Class renames are hierarchical: inner classes follow their outer
- * class.</p>
- */
 public final class RenamePass implements Pass {
+   private static final String CHINESE_ALPHABET = UnicodeAlphabets.CHINESE;
+   private static final Set<String> REFLECTIVE_OWNERS = new HashSet<>(
+      Arrays.asList("java/lang/invoke/MethodHandles$Lookup", "java/lang/Class", "java/lang/invoke/MethodType")
+   );
+   private static final Set<String> REFLECTIVE_METHODS = new HashSet<>(
+      Arrays.asList(
+         "findStatic",
+         "findVirtual",
+         "findSpecial",
+         "findConstructor",
+         "findGetter",
+         "findSetter",
+         "findStaticGetter",
+         "findStaticSetter",
+         "findVarHandle",
+         "findStaticVarHandle",
+         "unreflect",
+         "unreflectSpecial",
+         "unreflectConstructor",
+         "getMethod",
+         "getDeclaredMethod",
+         "getField",
+         "getDeclaredField"
+      )
+   );
 
-    @Override
-    public String name() {        return "rename";
-    }
+   public String name() {
+      return "rename";
+   }
 
-    @Override
-    public int order() {
-        return 50;
-    }
+   public int order() {
+      return 50;
+   }
 
-    @Override
-    public boolean enabled(PassContext context) {
-        return context.config().renamer().enabled();
-    }
+   public boolean enabled(PassContext var1) {
+      return var1.config().renamer().enabled();
+   }
 
-    @Override
-    public void run(PassContext context) throws IOException {
-        UmbraConfig config = context.config();
-        ClassPool pool = context.classes();
-        Hierarchy hierarchy = context.hierarchy();
-        RuleSet rules = context.rules();
-        MappingSet mappings = context.mappings();
-        UmbraConfig.RenamerOptions options = config.renamer();
+   public void run(PassContext var1) throws IOException {
+      UmbraConfig var2 = var1.config();
+      ClassPool var3 = var1.classes();
+      Hierarchy var4 = var1.hierarchy();
+      RuleSet var5 = var1.rules();
+      MappingSet var6 = var1.mappings();
+      RenamerOptions var7 = var2.renamer();
+      boolean var8 = "true".equalsIgnoreCase(String.valueOf(var2.option("renamer.chinese", "false")).trim());
+      String var9 = var8 ? CHINESE_ALPHABET : var7.dictionary();
+      LinkedHashMap<String, ClassNode> var10 = new LinkedHashMap<String, ClassNode>(var3.classes());
+      ArrayList<String> var11 = new ArrayList<String>(var10.keySet());
+      Collections.sort(var11);
+      boolean var12 = "true".equalsIgnoreCase(String.valueOf(var2.option("renamer.records", "false")).trim());
+      HashSet<String> var13 = new HashSet<String>();
 
-        Map<String, ClassNode> original = new LinkedHashMap<String, ClassNode>(pool.classes());
-        List<String> names = new ArrayList<String>(original.keySet());
-        Collections.sort(names);
+      for (String var15 : var11) {
+         ClassNode var16 = (ClassNode)var10.get(var15);
+         if (!var3.isFrozen(var15) && var5.allowClassRename(var16) && (var16.access & 8192) == 0 && (var12 || (var16.access & 65536) == 0)) {
+            var13.add(var15);
+         }
+      }
 
-        boolean renameRecordMembers = "true".equalsIgnoreCase(
-                String.valueOf(config.option("renamer.records", "false")).trim());
-        Set<String> memberRenamable = new HashSet<String>();
-        for (String name : names) {
-            ClassNode node = original.get(name);
-            if (!pool.isFrozen(name) && rules.allowClassRename(node)
-                    && (node.access & Opcodes.ACC_ANNOTATION) == 0
-                    && (renameRecordMembers || (node.access & Opcodes.ACC_RECORD) == 0)) {
+      Set<String> var37 = agentEntryClasses(var3, var10);
+      if (!var37.isEmpty()) {
+         for (String var40 : var37) {
+            var13.remove(var40);
+         }
 
-                memberRenamable.add(name);
+         var1.stats().add("rename.agentEntryPinned", (long)var37.size());
+         var1.log().info("rename: keeping %d java-agent entry class name(s) stable: %s", new Object[]{var37.size(), var37});
+      }
+
+      MappingSet var39 = null;
+      if (!var2.mapping().inputFile().trim().isEmpty()) {
+         Path var41 = resolveInputMapping(var2);
+         if (Files.exists(var41)) {
+            var39 = MappingReader.read(var41);
+            var1.log().info("rename: loaded previous mapping %s", new Object[]{var41});
+         } else {
+            var1.log().warn("rename: previous mapping not found: %s", new Object[]{var41});
+         }
+      }
+
+      LinkedHashMap var42 = new LinkedHashMap();
+      LinkedHashMap var17 = new LinkedHashMap();
+      HashSet var18 = new HashSet(var11);
+      if (var39 != null && var7.renameClasses()) {
+         for (Entry var20 : var39.classes().entrySet()) {
+            String var21 = (String)var20.getKey();
+            String var22 = (String)var20.getValue();
+            if (var10.containsKey(var21) && var13.contains(var21) && !var21.equals(var22)) {
+               if (var18.contains(var22)) {
+                  var1.log().warn("rename: previous class mapping %s -> %s collides; regenerating", new Object[]{var21, var22});
+               } else {
+                  var42.put(var21, var22);
+                  var6.mapClass(var21, var22);
+                  if (!packageOf(var21).equals(packageOf(var22))) {
+                     var17.put(packageOf(var21), packageOf(var22));
+                  }
+
+                  var18.add(var22);
+               }
             }
-        }
+         }
+      }
 
-        Set<String> agentEntryClasses = agentEntryClasses(pool, original);
-        if (!agentEntryClasses.isEmpty()) {
-            for (String entry : agentEntryClasses) {
-                memberRenamable.remove(entry);
+      LinkedHashMap<String, String> var43 = new LinkedHashMap<String, String>();
+      LinkedHashMap var44 = new LinkedHashMap();
+      Map var45 = this.renameClasses(var1, var10, var11, var13, var42, var18, var17, var43, var44);
+      HashSet var46 = new HashSet();
+      Set var23 = reflectiveNamePins(var10.values());
+      if (!var23.isEmpty()) {
+         var1.stats().add("rename.reflectivePins", (long)var23.size());
+         var1.log().info("rename: keeping %d member name(s) stable for reflective lookups: %s", new Object[]{var23.size(), var23});
+      }
+
+      HashSet var24 = new HashSet();
+      Set var25 = baitNames(var1);
+      if (var7.renameMethods() || var7.renameFields()) {
+         this.pinMembers(var4, var5, var10, var11, var13, var46, var24, var25);
+      }
+
+      if (var39 != null) {
+         this.seedMemberMappings(var1, var39, var13, var46, var24);
+      }
+
+      NameGenerator var26 = new NameGenerator(var1.random(), "", var9, var7.minimumNameLength());
+      HashSet<String> var27 = new HashSet<String>();
+
+      for (ClassNode var29 : var10.values()) {
+         for (MethodNode var31 : var29.methods) {
+            var27.add(var31.name);
+         }
+
+         for (FieldNode var52 : var29.fields) {
+            var27.add(var52.name);
+         }
+      }
+
+      int var47 = 0;
+      int var48 = 0;
+
+      for (String var53 : var11) {
+         if (var13.contains(var53)) {
+            ClassNode var32 = (ClassNode)var10.get(var53);
+            if (var7.renameMethods()) {
+               for (MethodNode var34 : var32.methods) {
+                  if (!var34.name.startsWith("<") && !ModernBytecodeSupport.isLambdaSerializationHook(var34.name)) {
+                     String var35 = var34.name + var34.desc;
+                     if (!var46.contains(var35) && !var23.contains(var34.name) && ((var34.access & 256) == 0 || !var3.isGenerated(var53))) {
+                        String var36 = var6.mappedMethod(var34.name, var34.desc);
+                        if (var36.equals(var34.name)) {
+                           var36 = uniqueMember(var26, var34.name, var27);
+                           var27.add(var36);
+                           var6.mapMethod(var53, var34.name, var34.desc, var36);
+                           var47++;
+                        } else {
+                           var6.mapMethod(var53, var34.name, var34.desc, var36);
+                        }
+                     }
+                  }
+               }
             }
-            context.stats().add("rename.agentEntryPinned", agentEntryClasses.size());
-            context.log().info("rename: keeping %d java-agent entry class name(s) stable: %s",
-                    agentEntryClasses.size(), agentEntryClasses);
-        }
 
-        MappingSet previous = null;
-        if (!config.mapping().inputFile().trim().isEmpty()) {
-            Path previousFile = resolveInputMapping(config);
-            if (java.nio.file.Files.exists(previousFile)) {
-                previous = io.umbra.core.enterprise.MappingReader.read(previousFile);
-                context.log().info("rename: loaded previous mapping %s", previousFile);
-            } else {
-                context.log().warn("rename: previous mapping not found: %s", previousFile);
+            if (var7.renameFields()) {
+               for (FieldNode var63 : var32.fields) {
+                  String var70 = var63.name + ":" + var63.desc;
+                  if (!var24.contains(var70) && !var23.contains(var63.name)) {
+                     String var77 = var6.mappedField(var63.name, var63.desc);
+                     if (var77.equals(var63.name)) {
+                        var77 = uniqueMember(var26, var63.name, var27);
+                        var27.add(var77);
+                        var6.mapField(var53, var63.name, var63.desc, var77);
+                        var48++;
+                     } else {
+                        var6.mapField(var53, var63.name, var63.desc, var77);
+                     }
+                  }
+               }
             }
-        }
+         }
+      }
 
-        Map<String, String> seededClasses = new LinkedHashMap<String, String>();
-        Map<String, String> packageMap = new LinkedHashMap<String, String>();
-        Set<String> usedClassNames = new HashSet<String>(names);
-        if (previous != null && options.renameClasses()) {
-            for (Map.Entry<String, String> e : previous.classes().entrySet()) {
-                String from = e.getKey();
-                String to = e.getValue();
-                if (!original.containsKey(from) || !memberRenamable.contains(from) || from.equals(to)) {
-                    continue;
-                }
-                if (usedClassNames.contains(to)) {
-                    context.log().warn("rename: previous class mapping %s -> %s collides; regenerating", from, to);
-                    continue;
-                }
-                seededClasses.put(from, to);
-                mappings.mapClass(from, to);
-                if (!packageOf(from).equals(packageOf(to))) {
-                    packageMap.put(packageOf(from), packageOf(to));
-                }
-                usedClassNames.add(to);
+      Report var51 = new Report();
+
+      for (String var57 : var11) {
+         ModernBytecodeSupport.linkRecordComponents((ClassNode)var10.get(var57), var6, var51);
+         ModernBytecodeSupport.countRemappedAttributes((ClassNode)var10.get(var57), var6, var51);
+      }
+
+      for (String var58 : var11) {
+         ModernBytecodeSupport.rewriteInvokeDynamic((ClassNode)var10.get(var58), var3, var6, var13, var51);
+         ModernBytecodeSupport.rewriteDeserializeLambda((ClassNode)var10.get(var58), var6, var51);
+      }
+
+      UmbraRemapper var56 = new UmbraRemapper(
+         var4, var6, var13, var17, var1.config().reflection().rewriteClassStrings(), reflectionStrings(var1.classes().getMeta("reflection.classStrings"))
+      );
+      LinkedHashMap var59 = new LinkedHashMap();
+
+      for (String var64 : var11) {
+         ClassNode var71 = (ClassNode)var10.get(var64);
+         if (var3.isFrozen(var64)) {
+            var59.put(var64, var71);
+         } else {
+            ClassNode var79 = new ClassNode();
+            var71.accept(new ClassRemapper(var79, var56));
+            var59.put(var64, var79);
+         }
+      }
+
+      var3.applyRenames(var45, var59);
+      HashSet var62 = new HashSet();
+
+      for (String var72 : var11) {
+         String var80 = var45.containsKey(var72) ? (String)var45.get(var72) : var72;
+         if (!var3.classes().containsKey(var80)) {
+            var62.add(var80);
+         }
+      }
+
+      for (ClassNode var73 : var3.classes().values()) {
+         ModernBytecodeSupport.rewriteAttributes(var73, var62, var51);
+      }
+
+      for (String var74 : var43.values()) {
+         var3.freeze(var74);
+      }
+
+      for (ClassNode var75 : var3.classes().values()) {
+         var4.addInput(var75);
+      }
+
+      if (var2.mapping().enabled()) {
+         Path var69 = mappingPath(var2);
+         MappingWriter.write(var69, var6);
+         var1.log().info("rename: mapping written to %s", new Object[]{var69.toAbsolutePath()});
+      }
+
+      var1.stats().add("classes.renamed", (long)var45.size());
+      var1.stats().add("methods.renamed", (long)var47);
+      var1.stats().add("fields.renamed", (long)var48);
+      var1.stats().add("modern.records", (long)var51.records);
+      var1.stats().add("modern.sealed", (long)var51.sealed);
+      var1.stats().add("modern.nest", (long)var51.nest);
+      var1.stats().add("modern.indy", (long)var51.indy);
+      var1.stats().add("modern.skipped", (long)var51.skipped);
+      var1.stats().add("rename.strategy." + strategyName(var1), 1L);
+      var1.stats().add("rename.decoy.packages", (long)var44.size());
+      var1.stats().add("rename.bait.methods", (long)var25.size());
+      var1.log()
+         .info(
+            "rename: %d classes, %d methods, %d fields renamed (strategy=%s, %d decoy packages, %d bait names)",
+            new Object[]{var45.size(), var47, var48, strategyName(var1), var44.size(), var25.size()}
+         );
+   }
+
+   private Map<String, String> renameClasses(
+      PassContext var1,
+      Map<String, ClassNode> var2,
+      List<String> var3,
+      Set<String> var4,
+      Map<String, String> var5,
+      Set<String> var6,
+      Map<String, String> var7,
+      Map<String, String> var8,
+      Map<String, String> var9
+   ) {
+      boolean var10 = "true".equalsIgnoreCase(String.valueOf(var1.config().option("renamer.chinese", "false")).trim());
+      RenamerOptions var11 = var1.config().renamer();
+      LinkedHashMap var12 = new LinkedHashMap();
+      if (!var11.renameClasses()) {
+         return var12;
+      } else {
+         var12.putAll(var5);
+         String var13 = var10 ? CHINESE_ALPHABET : var11.dictionary();
+         NameGenerator var14 = new NameGenerator(var1.random(), var11.prefix(), "keywords".equalsIgnoreCase(var13) ? "" : var13, var11.minimumNameLength());
+         boolean var15 = var11.repackage() && "*".equals(var11.repackagePackage().trim());
+         NameGenerator var16 = var10
+            ? new NameGenerator(
+               var1.random(),
+               "",
+               "的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次品式活设及管特件长求老头基资边流路级少图山统接知较将组见计别她手角期根论运农指几九区强放决西被干做必战先回则任取据处队南给色光门即保治北造百规热领七海口东导器压志世金增争济阶油思术极交受联什认六共权收证改清己美再采转更单风切打白教速花带安场身车例真务具万每目至达走积示议声报斗完类八离华名确才科张信马节话米整空元况今集温传土许步群广石记需段研界拉林律叫且究观越织装影算低持音众书布复容儿须际商非验连断深难近矿千周委素技备半办青省列习响约支般史感劳便团往酸历市克何除消构府称太准精值号率族维划选标写存候毛亲快效斯院查江型眼王按格养易置派层片始却专状育厂京识适属圆包火住调满县局照参红细引听该铁价严龙飞",
+               1
+            )
+            : new NameGenerator(var1.random(), "", "", 1);
+         HashSet var17 = new HashSet();
+
+         for (String var19 : var3) {
+            String var20 = packageOf(var19);
+            if (!var20.isEmpty()) {
+               var17.add(var20);
             }
-        }
+         }
 
-        Map<String, String> packageOnly = new LinkedHashMap<String, String>();
-        Map<String, String> decoyPackages = new LinkedHashMap<String, String>();
-        Map<String, String> classMap = renameClasses(context, original, names, memberRenamable,
-                seededClasses, usedClassNames, packageMap, packageOnly, decoyPackages);
-
-        Set<String> pinnedMethods = new HashSet<String>();
-        Set<String> reflectiveNames = reflectiveNamePins(original.values());
-        if (!reflectiveNames.isEmpty()) {
-            context.stats().add("rename.reflectivePins", reflectiveNames.size());
-            context.log().info("rename: keeping %d member name(s) stable for reflective "
-                    + "lookups: %s", Integer.valueOf(reflectiveNames.size()), reflectiveNames);
-        }
-        Set<String> pinnedFields = new HashSet<String>();
-
-        Set<String> baitNames = baitNames(context);
-        if (options.renameMethods() || options.renameFields()) {
-            pinMembers(hierarchy, rules, original, names, memberRenamable, pinnedMethods,
-                    pinnedFields, baitNames);
-        }
-
-        if (previous != null) {
-            seedMemberMappings(context, previous, memberRenamable, pinnedMethods, pinnedFields);
-        }
-
-        NameGenerator memberNames = new NameGenerator(context.random(), "",
-                options.dictionary(), options.minimumNameLength());
-        Set<String> reservedNames = new HashSet<String>();
-        for (ClassNode node : original.values()) {
-            for (MethodNode method : node.methods) {
-                reservedNames.add(method.name);
-            }
-            for (FieldNode field : node.fields) {
-                reservedNames.add(field.name);
-            }
-        }
-        int renamedMethods = 0;
-        int renamedFields = 0;
-        for (String name : names) {
-            if (!memberRenamable.contains(name)) {
-                continue;
-            }
-            ClassNode node = original.get(name);
-            if (options.renameMethods()) {
-                for (MethodNode method : node.methods) {
-                    if (method.name.startsWith("<")) {
-                        continue;
-                    }
-                    if (ModernBytecodeSupport.isLambdaSerializationHook(method.name)) {
-                        continue;
-                    }
-                    String key = method.name + method.desc;
-                    if (pinnedMethods.contains(key) || reflectiveNames.contains(method.name)) {
-                        continue;
-                    }
-                    if ((method.access & Opcodes.ACC_NATIVE) != 0 && pool.isGenerated(name)) {
-
-                        continue;
-                    }
-                    String assigned = mappings.mappedMethod(method.name, method.desc);
-                    if (assigned.equals(method.name)) {
-                        assigned = uniqueMember(memberNames, method.name, reservedNames);
-                        reservedNames.add(assigned);
-                        mappings.mapMethod(name, method.name, method.desc, assigned);
-                        renamedMethods++;
-                    } else {
-                        mappings.mapMethod(name, method.name, method.desc, assigned);
-                    }
-                }
-            }
-            if (options.renameFields()) {
-                for (FieldNode field : node.fields) {
-                    String key = field.name + ":" + field.desc;
-                    if (pinnedFields.contains(key) || reflectiveNames.contains(field.name)) {
-                        continue;
-                    }
-                    String assigned = mappings.mappedField(field.name, field.desc);
-                    if (assigned.equals(field.name)) {
-                        assigned = uniqueMember(memberNames, field.name, reservedNames);
-                        reservedNames.add(assigned);
-                        mappings.mapField(name, field.name, field.desc, assigned);
-                        renamedFields++;
-                    } else {
-                        mappings.mapField(name, field.name, field.desc, assigned);
-                    }
-                }
-            }
-        }
-
-        ModernBytecodeSupport.Report modern = new ModernBytecodeSupport.Report();
-        for (String name : names) {
-            ModernBytecodeSupport.linkRecordComponents(original.get(name), mappings, modern);
-            ModernBytecodeSupport.countRemappedAttributes(original.get(name), mappings, modern);
-        }
-        for (String name : names) {
-            ModernBytecodeSupport.rewriteInvokeDynamic(original.get(name), pool, mappings,
-                    memberRenamable, modern);
-            ModernBytecodeSupport.rewriteDeserializeLambda(original.get(name), mappings, modern);
-        }
-
-        UmbraRemapper remapper = new UmbraRemapper(hierarchy, mappings, memberRenamable, packageMap,
-                context.config().reflection().rewriteClassStrings());
-        Map<String, ClassNode> remapped = new LinkedHashMap<String, ClassNode>();
-        for (String name : names) {
-            ClassNode node = original.get(name);
-            if (pool.isFrozen(name)) {
-                remapped.put(name, node);
-                continue;
-            }
-            ClassNode out = new ClassNode();
-            node.accept(new ClassRemapper(out, remapper));
-            remapped.put(name, out);
-        }
-        pool.applyRenames(classMap, remapped);
-        Set<String> removedClasses = new HashSet<String>();
-        for (String oldName : names) {
-            String newName = classMap.containsKey(oldName) ? classMap.get(oldName) : oldName;
-            if (!pool.classes().containsKey(newName)) {
-                removedClasses.add(newName);
-            }
-        }
-        for (ClassNode node : pool.classes().values()) {
-            ModernBytecodeSupport.rewriteAttributes(node, removedClasses, modern);
-        }
-
-        for (String newName : packageOnly.values()) {
-            pool.freeze(newName);
-        }
-
-        for (ClassNode node : pool.classes().values()) {
-            hierarchy.addInput(node);
-        }
-
-        if (config.mapping().enabled()) {
-            Path path = mappingPath(config);
-            MappingWriter.write(path, mappings);
-            context.log().info("rename: mapping written to %s", path.toAbsolutePath());
-        }
-
-        context.stats().add("classes.renamed", classMap.size());
-        context.stats().add("methods.renamed", renamedMethods);
-        context.stats().add("fields.renamed", renamedFields);
-        context.stats().add("modern.records", modern.records);
-        context.stats().add("modern.sealed", modern.sealed);
-        context.stats().add("modern.nest", modern.nest);
-        context.stats().add("modern.indy", modern.indy);
-        context.stats().add("modern.skipped", modern.skipped);
-        context.stats().add("rename.strategy." + strategyName(context), 1);
-        context.stats().add("rename.decoy.packages", decoyPackages.size());
-        context.stats().add("rename.bait.methods", baitNames.size());
-        context.log().info("rename: %d classes, %d methods, %d fields renamed "
-                        + "(strategy=%s, %d decoy packages, %d bait names)",
-                classMap.size(), renamedMethods, renamedFields, strategyName(context),
-                decoyPackages.size(), baitNames.size());
-    }
-
-    private Map<String, String> renameClasses(PassContext context, Map<String, ClassNode> original,
-                                              List<String> names, Set<String> memberRenamable,
-                                              Map<String, String> seeded, Set<String> used,
-                                              Map<String, String> packageMap,
-                                              Map<String, String> packageOnly,
-                                              Map<String, String> decoyPackages) {
-        UmbraConfig.RenamerOptions options = context.config().renamer();
-        Map<String, String> classMap = new LinkedHashMap<String, String>();
-        if (!options.renameClasses()) {
-            return classMap;
-        }
-        classMap.putAll(seeded);
-        NameGenerator classNames = new NameGenerator(context.random(), options.prefix(),
-                "keywords".equalsIgnoreCase(options.dictionary()) ? "" : options.dictionary(),
-                options.minimumNameLength());
-        boolean randomPackages = options.repackage()
-                && "*".equals(options.repackagePackage().trim());
-        NameGenerator packageNames = new NameGenerator(context.random(), "", "", 1);
-        Set<String> usedPackages = new HashSet<String>();
-        for (String name : names) {
-            String pkg = packageOf(name);
-            if (!pkg.isEmpty()) {
-                usedPackages.add(pkg);
-            }
-        }
-        Map<String, String> randomPackageMap = new LinkedHashMap<String, String>();
-        List<String> ordered = new ArrayList<String>(names);
-        Collections.sort(ordered, new Comparator<String>() {
-            @Override
+         LinkedHashMap var35 = new LinkedHashMap();
+         ArrayList<String> var36 = new ArrayList<String>(var3);
+         Collections.sort(var36, new java.util.Comparator<String>() {
             public int compare(String a, String b) {
-                int da = depth(a);
-                int db = depth(b);
-                if (da != db) {
-                    return da - db;
-                }
-                return a.compareTo(b);
+               int da = depth(a);
+               int db = depth(b);
+               return da != db ? da - db : a.compareTo(b);
             }
-        });
+         });
+         ArrayList<String> var37 = new ArrayList<String>(var36.size());
+         ArrayList<String> var21 = new ArrayList<String>();
+         int var22 = -1;
 
-        List<String> assignmentOrder = new ArrayList<String>(ordered.size());
-        List<String> depthGroup = new ArrayList<String>();
-        int currentDepth = -1;
-        for (String name : ordered) {
-            int d = depth(name);
-            if (d != currentDepth) {
-                if (!depthGroup.isEmpty()) {
-                    Collections.shuffle(depthGroup, context.random());
-                    assignmentOrder.addAll(depthGroup);
-                    depthGroup = new ArrayList<String>();
-                }
-                currentDepth = d;
-            }
-            depthGroup.add(name);
-        }
-        if (!depthGroup.isEmpty()) {
-            Collections.shuffle(depthGroup, context.random());
-            assignmentOrder.addAll(depthGroup);
-        }
+         for (String var24 : var36) {
+            int var25 = depth(var24);
+            if (var25 != var22) {
+               if (!var21.isEmpty()) {
+                  Collections.shuffle(var21, var1.random());
+                  var37.addAll(var21);
+                  var21 = new ArrayList();
+               }
 
-        if (randomPackages && !options.repackageKept().isEmpty()) {
-            List<Glob> globs = new ArrayList<Glob>();
-            for (String pattern : options.repackageKept()) {
-                if (pattern != null && !pattern.trim().isEmpty()) {
-                    globs.add(new Glob(pattern.trim()));
-                }
+               var22 = var25;
             }
-            for (String name : names) {
-                if (classMap.containsKey(name) || context.classes().isFrozen(name)) {
-                    continue;
-                }
-                boolean matched = false;
-                for (Glob glob : globs) {
-                    if (glob.matches(name)) {
-                        matched = true;
+
+            var21.add(var24);
+         }
+
+         if (!var21.isEmpty()) {
+            Collections.shuffle(var21, var1.random());
+            var37.addAll(var21);
+         }
+
+         if (var15 && !var11.repackageKept().isEmpty()) {
+            ArrayList<Glob> var38 = new ArrayList<Glob>();
+
+            for (String var43 : var11.repackageKept()) {
+               if (var43 != null && !var43.trim().isEmpty()) {
+                  var38.add(new Glob(var43.trim()));
+               }
+            }
+
+            for (String var44 : var3) {
+               if (!var12.containsKey(var44) && !var1.classes().isFrozen(var44)) {
+                  boolean var26 = false;
+
+                  for (Glob var28 : var38) {
+                     if (var28.matches(var44)) {
+                        var26 = true;
                         break;
-                    }
-                }
-                if (!matched) {
-                    continue;
-                }
-                String pkg = packageOf(name);
-                if (pkg.isEmpty()) {
-                    continue;
-                }
-                String mappedPkg = mapPackage(pkg, randomPackageMap, usedPackages, packageNames);
-                String simple = name.substring(name.lastIndexOf('/') + 1);
-                String newName = mappedPkg + "/" + simple;
-                if (used.contains(newName)) {
-                    context.log().warn("rename: package-only mapping collision for %s -> %s", name, newName);
-                    continue;
-                }
-                classMap.put(name, newName);
-                context.mappings().mapClass(name, newName);
-                packageMap.put(pkg, mappedPkg);
-                used.add(newName);
-                packageOnly.put(name, newName);
-            }
-        }
+                     }
+                  }
 
-        String strategy = strategyName(context);
-        boolean decoys = "disguise".equals(strategy) || "mixed".equals(strategy);
-        boolean mixedStrategy = "mixed".equals(strategy);
-        if (decoys) {
-            String segment = DecoyNames.buildSegment(context.config().seed());
-            Map<String, List<String>> byPackage = new LinkedHashMap<String, List<String>>();
-            for (String name : names) {
-                if (!memberRenamable.contains(name) || classMap.containsKey(name)) {
-                    continue;
-                }
-                int slash = name.lastIndexOf('/');
-                int dollar = name.lastIndexOf('$');
-                if (dollar > slash) {
-                    continue;
-                }
-                String pkg = packageOf(name);
-                if (pkg.isEmpty()) {
-                    continue;
-                }
-                List<String> members = byPackage.get(pkg);
-                if (members == null) {
-                    members = new ArrayList<String>();
-                    byPackage.put(pkg, members);
-                }
-                members.add(name);
-            }
-            for (String pkg : byPackage.keySet()) {
-                if (mixedStrategy && context.random().nextInt(100) >= 50) {
-                    continue;
-                }
-                for (int attempt = 0; attempt < 8; attempt++) {
-                    String candidate = DecoyNames.packageName(context.random(), segment);
-                    if (DecoyNames.reservedPackage(candidate)) {
-                        continue;
-                    }
-                    if (usedPackages.contains(candidate) || decoyPackages.containsValue(candidate)) {
-                        continue;
-                    }
-                    decoyPackages.put(pkg, candidate);
-                    break;
-                }
-            }
-        }
-
-        for (String name : assignmentOrder) {
-            ClassNode node = original.get(name);
-            if (!memberRenamable.contains(name) || classMap.containsKey(name)) {
-                continue;
-            }
-            String newName;
-            int slash = name.lastIndexOf('/');
-            int dollar = name.lastIndexOf('$');
-            if (dollar > slash) {
-                String outer = name.substring(0, dollar);
-                String outerMapped = classMap.get(outer);
-                if (outerMapped == null) {
-                    continue;
-                }
-                String suffix = name.substring(dollar + 1);
-                if (suffix.matches("\\d+")) {
-                    newName = outerMapped + "$" + suffix;
-                    while (used.contains(newName)) {
-                        newName = outerMapped + "$" + classNames.next();
-                    }
-                } else {
-                    newName = outerMapped + "$" + classNames.next();
-                    while (used.contains(newName)) {
-                        newName = outerMapped + "$" + classNames.next();
-                    }
-                }
-            } else {
-                String pkg = packageOf(name);
-                String decoy = decoyPackages.get(pkg);
-                if (decoy != null) {
-                    newName = uniqueDecoy(context.hierarchy(), used, classNames, decoy,
-                            context.random());
-                } else {
-                    if (randomPackages && !pkg.isEmpty()) {
-                        pkg = mapPackage(pkg, randomPackageMap, usedPackages, packageNames);
-                    } else if (options.repackage()) {
-
-                        pkg = NameGenerator.normalizePackage(options.repackagePackage());
-                    }
-                    newName = uniqueClass(context.hierarchy(), used, classNames, pkg);
-                }
-            }
-            if (!newName.equals(name)) {
-                classMap.put(name, newName);
-                context.mappings().mapClass(name, newName);
-                if (dollar <= slash && !packageOf(name).equals(packageOf(newName))) {
-                    packageMap.put(packageOf(name), packageOf(newName));
-                }
-                used.add(newName);
-            }
-        }
-        return classMap;
-    }
-
-    private static final Set<String> REFLECTIVE_OWNERS = new HashSet<String>(java.util.Arrays.asList(
-            "java/lang/invoke/MethodHandles$Lookup", "java/lang/Class", "java/lang/invoke/MethodType"));
-
-    private static final Set<String> REFLECTIVE_METHODS = new HashSet<String>(java.util.Arrays.asList(
-            "findStatic", "findVirtual", "findSpecial", "findConstructor", "findGetter",
-            "findSetter", "findStaticGetter", "findStaticSetter", "findVarHandle",
-            "findStaticVarHandle", "unreflect", "unreflectSpecial", "unreflectConstructor",
-            "getMethod", "getDeclaredMethod", "getField", "getDeclaredField"));
-
-    private static Set<String> reflectiveNamePins(java.util.Collection<ClassNode> classes) {
-        Set<String> names = new HashSet<String>();
-        for (ClassNode node : classes) {
-            for (MethodNode method : node.methods) {
-                if (method.instructions == null || method.instructions.size() == 0) {
-                    continue;
-                }
-                AbstractInsnNode[] insns = method.instructions.toArray();
-                for (int i = 0; i < insns.length; i++) {
-                    if (!(insns[i] instanceof MethodInsnNode)) {
-                        continue;
-                    }
-                    MethodInsnNode call = (MethodInsnNode) insns[i];
-                    if (!REFLECTIVE_OWNERS.contains(call.owner)
-                            || !REFLECTIVE_METHODS.contains(call.name)) {
-                        continue;
-                    }
-                    for (int j = i - 1; j >= 0 && j >= i - 6; j--) {
-                        if (insns[j] instanceof LdcInsnNode) {
-                            Object constant = ((LdcInsnNode) insns[j]).cst;
-                            if (constant instanceof String) {
-                                String text = (String) constant;
-                                if (!text.isEmpty() && text.indexOf('/') < 0 && text.indexOf('.') < 0) {
-                                    names.add(text);
-                                }
-                            }
+                  if (var26) {
+                     String var48 = packageOf(var44);
+                     if (!var48.isEmpty()) {
+                        String var51 = mapPackage(var48, var35, var17, var16);
+                        String var29 = var44.substring(var44.lastIndexOf(47) + 1);
+                        String var30 = var51 + "/" + var29;
+                        if (var6.contains(var30)) {
+                           var1.log().warn("rename: package-only mapping collision for %s -> %s", new Object[]{var44, var30});
+                        } else {
+                           var12.put(var44, var30);
+                           var1.mappings().mapClass(var44, var30);
+                           var7.put(var48, var51);
+                           var6.add(var30);
+                           var8.put(var44, var30);
                         }
-                    }
-                }
+                     }
+                  }
+               }
             }
-        }
-        return names;
-    }
-    private void pinMembers(Hierarchy hierarchy, RuleSet rules, Map<String, ClassNode> original,
-                            List<String> names, Set<String> memberRenamable,
-                            Set<String> pinnedMethods, Set<String> pinnedFields,
-                            Set<String> baitNames) {
-        for (String name : names) {
-            ClassNode node = original.get(name);
-            boolean renamable = memberRenamable.contains(name);
-            for (MethodNode method : node.methods) {
-                String key = method.name + method.desc;
-                boolean pin = !renamable
-                        || (node.access & Opcodes.ACC_INTERFACE) != 0
-                        || rules.keepMethod(name, method)
-                        || isEnumSynthetic(node, method)
-                        || baitNames.contains(method.name)
-                        || overridesLibrary(hierarchy, node, method);
-                if (pin) {
-                    pinnedMethods.add(key);
-                }
-            }
-            for (FieldNode field : node.fields) {
-                String key = field.name + ":" + field.desc;
-                boolean pin = !renamable
-                        || rules.keepField(name, field)
-                        || isEnumSyntheticField(node, field)
-                        || inheritsLibraryField(hierarchy, node, field);
-                if (pin) {
-                    pinnedFields.add(key);
-                }
-            }
-        }
-    }
+         }
 
-    private void seedMemberMappings(PassContext context, MappingSet previous,
-                                    Set<String> memberRenamable,
-                                    Set<String> pinnedMethods, Set<String> pinnedFields) {
-        UmbraConfig.RenamerOptions options = context.config().renamer();
-        if (options.renameMethods()) {
-            for (Map.Entry<String, String> e : previous.methods().entrySet()) {
-                String[] parts = e.getKey().split("#", 3);
-                if (parts.length != 3) {
-                    continue;
-                }
-                String owner = parts[0];
-                String name = parts[1];
-                String desc = parts[2];
-                if (!memberRenamable.contains(owner) || pinnedMethods.contains(name + desc)) {
-                    continue;
-                }
-                String existing = context.mappings().mappedMethod(name, desc);
-                if (existing.equals(name)) {
-                    context.mappings().mapMethod(owner, name, desc, e.getValue());
-                } else if (!existing.equals(e.getValue())) {
-                    context.log().warn("rename: method mapping conflict for %s%s: %s vs %s",
-                            name, desc, existing, e.getValue());
-                } else {
-                    context.mappings().mapMethod(owner, name, desc, e.getValue());
-                }
-            }
-        }
-        if (options.renameFields()) {
-            for (Map.Entry<String, String> e : previous.fields().entrySet()) {
-                String[] parts = e.getKey().split("#", 3);
-                if (parts.length != 3) {
-                    continue;
-                }
-                String owner = parts[0];
-                String name = parts[1];
-                String desc = parts[2];
-                if (!memberRenamable.contains(owner) || pinnedFields.contains(name + ":" + desc)) {
-                    continue;
-                }
-                String existing = context.mappings().mappedField(name, desc);
-                if (existing.equals(name)) {
-                    context.mappings().mapField(owner, name, desc, e.getValue());
-                } else if (!existing.equals(e.getValue())) {
-                    context.log().warn("rename: field mapping conflict for %s:%s: %s vs %s",
-                            name, desc, existing, e.getValue());
-                } else {
-                    context.mappings().mapField(owner, name, desc, e.getValue());
-                }
-            }
-        }
-    }
+         String var39 = strategyName(var1);
+         boolean var42 = !var10 && ("disguise".equals(var39) || "mixed".equals(var39));
+         boolean var45 = !var10 && "mixed".equals(var39);
+         if (var42) {
+            String var46 = DecoyNames.buildSegment(var1.config().seed());
+            LinkedHashMap<String, List<String>> var49 = new LinkedHashMap<String, List<String>>();
 
-    private static String mapPackage(String pkg, Map<String, String> map, Set<String> used,
-                                     NameGenerator generator) {
-        String mapped = map.get(pkg);
-        if (mapped == null) {
-            do {
-                mapped = generator.next();
-            } while (mapped.isEmpty() || used.contains(mapped));
-            used.add(mapped);
-            map.put(pkg, mapped);
-        }
-        return mapped;
-    }
-
-    private static Path resolveInputMapping(UmbraConfig config) {
-        Path path = Paths.get(config.mapping().inputFile().trim());
-        if (path.isAbsolute()) {
-            return path;
-        }
-        Path parent = config.output().toAbsolutePath().getParent();
-        return parent == null ? path : parent.resolve(path);
-    }
-
-    private static boolean isEnumSynthetic(ClassNode node, MethodNode method) {
-        if ((node.access & Opcodes.ACC_ENUM) == 0) {
-            return false;
-        }
-        return ("values".equals(method.name) && ("()[L" + node.name + ";").equals(method.desc))
-                || ("valueOf".equals(method.name) && ("(Ljava/lang/String;)L" + node.name + ";").equals(method.desc))
-                || "$values".equals(method.name);
-    }
-
-    private static boolean isEnumSyntheticField(ClassNode node, FieldNode field) {
-        return (node.access & Opcodes.ACC_ENUM) != 0
-                && ("$VALUES".equals(field.name) || (field.access & Opcodes.ACC_ENUM) != 0);
-    }
-
-    private static boolean overridesLibrary(Hierarchy hierarchy, ClassNode node, MethodNode method) {
-        if ((method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0) {
-            return false;
-        }
-        if (!declaredInKnownHierarchy(hierarchy, node)) {
-            return true;
-        }
-        ClassInfo fromSuper = hierarchy.resolveMethod(node.superName, method.name, method.desc);
-        if (fromSuper != null && !fromSuper.isInput()) {
-            return true;
-        }
-        for (String itf : node.interfaces) {
-            ClassInfo fromInterface = hierarchy.resolveMethod(itf, method.name, method.desc);
-            if (fromInterface != null && !fromInterface.isInput()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean inheritsLibraryField(Hierarchy hierarchy, ClassNode node, FieldNode field) {
-        ClassInfo fromSuper = hierarchy.resolveField(node.superName, field.name, field.desc);
-        if (fromSuper != null && !fromSuper.isInput()) {
-            return true;
-        }
-        for (String itf : node.interfaces) {
-            ClassInfo fromInterface = hierarchy.resolveField(itf, field.name, field.desc);
-            if (fromInterface != null && !fromInterface.isInput()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean declaredInKnownHierarchy(Hierarchy hierarchy, ClassNode node) {
-        if (node.superName != null && hierarchy.resolve(node.superName).source() == ClassInfo.Source.UNKNOWN) {
-            return false;
-        }
-        for (String itf : node.interfaces) {
-            if (hierarchy.resolve(itf).source() == ClassInfo.Source.UNKNOWN) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String strategyName(PassContext context) {
-        String value = context.config().option("renamer.strategy", "mixed");
-        if (value == null) {
-            return "mixed";
-        }
-        String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
-        if ("disguise".equals(normalized) || "flat".equals(normalized)) {
-            return normalized;
-        }
-        return "mixed";
-    }
-
-    private static Set<String> baitNames(PassContext context) {
-        Set<String> result = new HashSet<String>();
-        if ("flat".equals(strategyName(context))) {
-            return result;
-        }
-        String raw = context.config().option("renamer.baitNames", "main,run,start");
-        if (raw == null) {
-            return result;
-        }
-        for (String part : raw.split(",")) {
-            String name = part.trim();
-            if (!name.isEmpty()) {
-                result.add(name);
-            }
-        }
-        return result;
-    }
-
-    private static String uniqueDecoy(Hierarchy hierarchy, Set<String> used, NameGenerator fallback,
-                                      String pkg, java.util.Random random) {
-        for (int i = 0; i < 64; i++) {
-            String candidate = pkg + "/" + DecoyNames.simpleName(random);
-            if (!used.contains(candidate) && !hierarchy.isKnown(candidate)
-                    && !DecoyNames.existsInJdk(candidate)) {
-                used.add(candidate);
-                return candidate;
-            }
-        }
-        return uniqueClass(hierarchy, used, fallback, pkg);
-    }
-
-    private static String uniqueClass(Hierarchy hierarchy, Set<String> used, NameGenerator names, String pkg) {
-        for (int i = 0; i < 10000; i++) {
-            String simple = names.next();
-            String candidate = pkg.isEmpty() ? simple : pkg + "/" + simple;
-            if (!used.contains(candidate) && !hierarchy.isKnown(candidate)) {
-                used.add(candidate);
-                return candidate;
-            }
-        }
-        throw new IllegalStateException("Unable to allocate a unique class name in package " + pkg);
-    }
-
-    private static String uniqueMember(NameGenerator names, String original, java.util.Collection<String> taken) {
-        for (int i = 0; i < 10000; i++) {
-            String candidate = names.next();
-            if (!candidate.equals(original) && !taken.contains(candidate)) {
-                return candidate;
-            }
-        }
-        throw new IllegalStateException("Unable to allocate a unique member name");
-    }
-
-    private static String packageOf(String internalName) {
-        int slash = internalName.lastIndexOf('/');
-        return slash < 0 ? "" : internalName.substring(0, slash);
-    }
-
-    private static int depth(String name) {
-        int count = 0;
-        int slash = name.lastIndexOf('/');
-        for (int i = slash + 1; i < name.length(); i++) {
-            if (name.charAt(i) == '$') {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    private static Path mappingPath(UmbraConfig config) {
-        Path path = Paths.get(config.renamer().mappingFile());
-        if (path.isAbsolute()) {
-            return path;
-        }
-        Path parent = config.output().toAbsolutePath().getParent();
-        return parent == null ? path : parent.resolve(path);
-    }
-
-    static final class UmbraRemapper extends Remapper {
-        private final Hierarchy hierarchy;
-        private final MappingSet mappings;
-        private final Set<String> memberRenamable;
-        private final Map<String, String> packageMap;
-        private final boolean rewriteClassStrings;
-
-        UmbraRemapper(Hierarchy hierarchy, MappingSet mappings, Set<String> memberRenamable,
-                      Map<String, String> packageMap, boolean rewriteClassStrings) {
-            this.hierarchy = hierarchy;
-            this.mappings = mappings;
-            this.memberRenamable = memberRenamable;
-            this.packageMap = packageMap;
-            this.rewriteClassStrings = rewriteClassStrings;
-        }
-
-        @Override
-        public String mapPackageName(String name) {
-            String mapped = packageMap.get(name);
-            return mapped == null ? name : mapped;
-        }
-
-        @Override
-        public String map(String internalName) {
-            return mappings.mappedClass(internalName);
-        }
-
-        @Override
-        public Object mapValue(Object value) {
-            if (rewriteClassStrings && value instanceof String) {
-                String text = (String) value;
-                String descriptor = rewriteDescriptorText(text);
-                if (descriptor != null) {
-                    return descriptor;
-                }
-                String internal = text.replace('.', '/');
-                String mapped = mappings.mappedClass(internal);
-                if (!mapped.equals(internal)) {
-                    return text.indexOf('/') < 0 ? mapped.replace('/', '.') : mapped;
-                }
-            }
-            return super.mapValue(value);
-        }
-
-        /**
-         * Rewrites a JVM descriptor held in a string constant, e.g.
-         * {@code (La/b/C;I)V} or {@code La/b/C;}. Only values that look like a
-         * descriptor are touched, so ordinary text is never mangled.
-         */
-        private String rewriteDescriptorText(String text) {
-            if (text.length() < 3) {
-                return null;
-            }
-            boolean methodDescriptor = text.charAt(0) == '(';
-            boolean fieldDescriptor = text.charAt(0) == 'L' && text.charAt(text.length() - 1) == ';';
-            if (!methodDescriptor && !fieldDescriptor) {
-                return null;
-            }
-            StringBuilder out = new StringBuilder(text.length() + 16);
-            boolean changed = false;
-            int index = 0;
-            while (index < text.length()) {
-                char c = text.charAt(index);
-                if (c == 'L') {
-                    int end = text.indexOf(';', index);
-                    if (end > index + 1) {
-                        String internal = text.substring(index + 1, end);
-                        if (isInternalName(internal)) {
-                            String mapped = mappings.mappedClass(internal);
-                            if (!mapped.equals(internal)) {
-                                out.append('L').append(mapped).append(';');
-                                changed = true;
-                                index = end + 1;
-                                continue;
-                            }
+            for (String var55 : var3) {
+               if (var4.contains(var55) && !var12.containsKey(var55)) {
+                  int var58 = var55.lastIndexOf(47);
+                  int var31 = var55.lastIndexOf(36);
+                  if (var31 <= var58) {
+                     String var32 = packageOf(var55);
+                     if (!var32.isEmpty()) {
+                        List<String> var33 = var49.get(var32);
+                        if (var33 == null) {
+                           var33 = new ArrayList<String>();
+                           var49.put(var32, var33);
                         }
-                    }
-                }
-                out.append(c);
-                index++;
-            }
-            return changed ? out.toString() : null;
-        }
 
-        private static boolean isInternalName(String value) {
-            if (value.isEmpty()) {
-                return false;
+                        var33.add(var55);
+                     }
+                  }
+               }
             }
-            for (int i = 0; i < value.length(); i++) {
-                char c = value.charAt(i);
-                if (c == '.' || c == ';' || c == '[' || c == '(' || c == ')' || c == ' ') {
-                    return false;
-                }
+
+            for (String var56 : var49.keySet()) {
+               if (!var45 || var1.random().nextInt(100) < 50) {
+                  for (int var59 = 0; var59 < 8; var59++) {
+                     String var61 = DecoyNames.packageName(var1.random(), var46);
+                     if (!DecoyNames.reservedPackage(var61) && !var17.contains(var61) && !var9.containsValue(var61)) {
+                        var9.put(var56, var61);
+                        break;
+                     }
+                  }
+               }
             }
+         }
+
+         Iterator var47 = var37.iterator();
+
+         while (true) {
+            String var50;
+            String var57;
+            int var60;
+            int var62;
+            label185:
+            while (true) {
+               if (!var47.hasNext()) {
+                  return var12;
+               }
+
+               var50 = (String)var47.next();
+               ClassNode var54 = (ClassNode)var2.get(var50);
+               if (var4.contains(var50) && !var12.containsKey(var50)) {
+                  var60 = var50.lastIndexOf(47);
+                  var62 = var50.lastIndexOf(36);
+                  if (var62 > var60) {
+                     String var64 = var50.substring(0, var62);
+                     String var66 = (String)var12.get(var64);
+                     if (var66 == null) {
+                        continue;
+                     }
+
+                     String var34 = var50.substring(var62 + 1);
+                     if (var34.matches("\\d+")) {
+                        var57 = var66 + "$" + var34;
+
+                        while (true) {
+                           if (!var6.contains(var57)) {
+                              break label185;
+                           }
+
+                           var57 = var66 + "$" + var14.next();
+                        }
+                     }
+
+                     var57 = var66 + "$" + var14.next();
+
+                     while (true) {
+                        if (!var6.contains(var57)) {
+                           break label185;
+                        }
+
+                        var57 = var66 + "$" + var14.next();
+                     }
+                  }
+
+                  String var63 = packageOf(var50);
+                  String var65 = (String)var9.get(var63);
+                  if (var65 != null) {
+                     var57 = uniqueDecoy(var1.hierarchy(), var6, var14, var65, var1.random());
+                     break;
+                  }
+
+                  if (var15 && !var63.isEmpty()) {
+                     var63 = mapPackage(var63, var35, var17, var16);
+                  } else if (var11.repackage()) {
+                     var63 = NameGenerator.normalizePackage(var11.repackagePackage());
+                  }
+
+                  var57 = uniqueClass(var1.hierarchy(), var6, var14, var63);
+                  break;
+               }
+            }
+
+            if (!var57.equals(var50)) {
+               var12.put(var50, var57);
+               var1.mappings().mapClass(var50, var57);
+               if (var62 <= var60 && !packageOf(var50).equals(packageOf(var57))) {
+                  var7.put(packageOf(var50), packageOf(var57));
+               }
+
+               var6.add(var57);
+            }
+         }
+      }
+   }
+
+   private static Set<String> reflectionStrings(String var0) {
+      return (Set<String>)(var0 != null && !var0.isEmpty() ? new HashSet<>(Arrays.asList(var0.split(";"))) : Collections.emptySet());
+   }
+
+   private static Set<String> reflectiveNamePins(Collection<ClassNode> var0) {
+      HashSet var1 = new HashSet();
+
+      for (ClassNode var3 : var0) {
+         for (MethodNode var5 : var3.methods) {
+            if (var5.instructions != null && var5.instructions.size() != 0) {
+               AbstractInsnNode[] var6 = var5.instructions.toArray();
+
+               for (int var7 = 0; var7 < var6.length; var7++) {
+                  if (var6[var7] instanceof MethodInsnNode) {
+                     MethodInsnNode var8 = (MethodInsnNode)var6[var7];
+                     if (REFLECTIVE_OWNERS.contains(var8.owner) && REFLECTIVE_METHODS.contains(var8.name)) {
+                        for (int var9 = var7 - 1; var9 >= 0 && var9 >= var7 - 6; var9--) {
+                           if (var6[var9] instanceof LdcInsnNode) {
+                              Object var10 = ((LdcInsnNode)var6[var9]).cst;
+                              if (var10 instanceof String) {
+                                 String var11 = (String)var10;
+                                 if (!var11.isEmpty() && var11.indexOf(47) < 0 && var11.indexOf(46) < 0) {
+                                    var1.add(var11);
+                                 }
+                              }
+                           }
+                        }
+                     }
+                  }
+               }
+            }
+         }
+      }
+
+      return var1;
+   }
+
+   private void pinMembers(
+      Hierarchy var1, RuleSet var2, Map<String, ClassNode> var3, List<String> var4, Set<String> var5, Set<String> var6, Set<String> var7, Set<String> var8
+   ) {
+      for (String var10 : var4) {
+         ClassNode var11 = (ClassNode)var3.get(var10);
+         boolean var12 = var5.contains(var10);
+
+         for (MethodNode var14 : var11.methods) {
+            String var15 = var14.name + var14.desc;
+            boolean var16 = !var12
+               || (var11.access & 512) != 0
+               || var2.keepMethod(var10, var14)
+               || isEnumSynthetic(var11, var14)
+               || var8.contains(var14.name)
+               || overridesLibrary(var1, var11, var14);
+            if (var16) {
+               var6.add(var15);
+            }
+         }
+
+         for (FieldNode var18 : var11.fields) {
+            String var19 = var18.name + ":" + var18.desc;
+            boolean var20 = !var12 || var2.keepField(var10, var18) || isEnumSyntheticField(var11, var18) || inheritsLibraryField(var1, var11, var18);
+            if (var20) {
+               var7.add(var19);
+            }
+         }
+      }
+   }
+
+   private void seedMemberMappings(PassContext var1, MappingSet var2, Set<String> var3, Set<String> var4, Set<String> var5) {
+      RenamerOptions var6 = var1.config().renamer();
+      if (var6.renameMethods()) {
+         for (Entry var8 : var2.methods().entrySet()) {
+            String[] var9 = ((String)var8.getKey()).split("#", 3);
+            if (var9.length == 3) {
+               String var10 = var9[0];
+               String var11 = var9[1];
+               String var12 = var9[2];
+               if (var3.contains(var10) && !var4.contains(var11 + var12)) {
+                  String var13 = var1.mappings().mappedMethod(var11, var12);
+                  if (var13.equals(var11)) {
+                     var1.mappings().mapMethod(var10, var11, var12, (String)var8.getValue());
+                  } else if (!var13.equals(var8.getValue())) {
+                     var1.log().warn("rename: method mapping conflict for %s%s: %s vs %s", new Object[]{var11, var12, var13, var8.getValue()});
+                  } else {
+                     var1.mappings().mapMethod(var10, var11, var12, (String)var8.getValue());
+                  }
+               }
+            }
+         }
+      }
+
+      if (var6.renameFields()) {
+         for (Entry var15 : var2.fields().entrySet()) {
+            String[] var16 = ((String)var15.getKey()).split("#", 3);
+            if (var16.length == 3) {
+               String var17 = var16[0];
+               String var18 = var16[1];
+               String var19 = var16[2];
+               if (var3.contains(var17) && !var5.contains(var18 + ":" + var19)) {
+                  String var20 = var1.mappings().mappedField(var18, var19);
+                  if (var20.equals(var18)) {
+                     var1.mappings().mapField(var17, var18, var19, (String)var15.getValue());
+                  } else if (!var20.equals(var15.getValue())) {
+                     var1.log().warn("rename: field mapping conflict for %s:%s: %s vs %s", new Object[]{var18, var19, var20, var15.getValue()});
+                  } else {
+                     var1.mappings().mapField(var17, var18, var19, (String)var15.getValue());
+                  }
+               }
+            }
+         }
+      }
+   }
+
+   private static String mapPackage(String var0, Map<String, String> var1, Set<String> var2, NameGenerator var3) {
+      String var4 = (String)var1.get(var0);
+      if (var4 == null) {
+         do {
+            var4 = var3.next();
+         } while (var4.isEmpty() || var2.contains(var4));
+
+         var2.add(var4);
+         var1.put(var0, var4);
+      }
+
+      return var4;
+   }
+
+   private static Path resolveInputMapping(UmbraConfig var0) {
+      Path var1 = Paths.get(var0.mapping().inputFile().trim());
+      if (var1.isAbsolute()) {
+         return var1;
+      } else {
+         Path var2 = var0.output().toAbsolutePath().getParent();
+         return var2 == null ? var1 : var2.resolve(var1);
+      }
+   }
+
+   private static boolean isEnumSynthetic(ClassNode var0, MethodNode var1) {
+      return (var0.access & 16384) == 0
+         ? false
+         : "values".equals(var1.name) && ("()[L" + var0.name + ";").equals(var1.desc)
+            || "valueOf".equals(var1.name) && ("(Ljava/lang/String;)L" + var0.name + ";").equals(var1.desc)
+            || "$values".equals(var1.name);
+   }
+
+   private static boolean isEnumSyntheticField(ClassNode var0, FieldNode var1) {
+      return (var0.access & 16384) != 0 && ("$VALUES".equals(var1.name) || (var1.access & 16384) != 0);
+   }
+
+   private static boolean overridesLibrary(Hierarchy var0, ClassNode var1, MethodNode var2) {
+      if ((var2.access & 10) != 0) {
+         return false;
+      } else if (!declaredInKnownHierarchy(var0, var1)) {
+         return true;
+      } else {
+         ClassInfo var3 = var0.resolveMethod(var1.superName, var2.name, var2.desc);
+         if (var3 != null && !var3.isInput()) {
             return true;
-        }
-
-        @Override
-        public String mapMethodName(String owner, String name, String descriptor) {
-            if (name.startsWith("<")) {
-                return name;
+         } else {
+            for (String var5 : var1.interfaces) {
+               ClassInfo var6 = var0.resolveMethod(var5, var2.name, var2.desc);
+               if (var6 != null && !var6.isInput()) {
+                  return true;
+               }
             }
-            ClassInfo declaring = hierarchy.resolveMethod(owner, name, descriptor);
-            if (declaring == null || !memberRenamable.contains(declaring.name())) {
-                return name;
-            }
-            return mappings.mappedMethod(name, descriptor);
-        }
 
-        @Override
-        public String mapFieldName(String owner, String name, String descriptor) {
-            ClassInfo declaring = hierarchy.resolveField(owner, name, descriptor);
-            if (declaring == null || !memberRenamable.contains(declaring.name())) {
-                return name;
-            }
-            return mappings.mappedField(name, descriptor);
-        }
+            return false;
+         }
+      }
+   }
 
-        @Override
-        public String mapInvokeDynamicMethodName(String name, String descriptor) {
-            return name;
-        }
-
-        @Override
-        public String mapRecordComponentName(String owner, String name, String descriptor) {
-            return mapFieldName(owner, name, descriptor);
-        }
-    }
-
-    private static Set<String> agentEntryClasses(ClassPool pool, Map<String, ClassNode> original) {
-        Set<String> entries = new HashSet<String>();
-        ClassPool.Resource manifest = pool.resource("META-INF/MANIFEST.MF");
-        if (manifest == null) {
-            return entries;
-        }
-        Map<String, String> attributes = Jars.parseManifest(manifest.bytes());
-        for (String key : new String[]{"Premain-Class", "Agent-Class", "Launcher-Agent-Class"}) {
-            String value = attributes.get(key);
-            if (value == null || value.trim().isEmpty()) {
-                continue;
+   private static boolean inheritsLibraryField(Hierarchy var0, ClassNode var1, FieldNode var2) {
+      ClassInfo var3 = var0.resolveField(var1.superName, var2.name, var2.desc);
+      if (var3 != null && !var3.isInput()) {
+         return true;
+      } else {
+         for (String var5 : var1.interfaces) {
+            ClassInfo var6 = var0.resolveField(var5, var2.name, var2.desc);
+            if (var6 != null && !var6.isInput()) {
+               return true;
             }
-            String internal = value.trim().replace('.', '/');
-            if (original.containsKey(internal)) {
-                entries.add(internal);
+         }
+
+         return false;
+      }
+   }
+
+   private static boolean declaredInKnownHierarchy(Hierarchy var0, ClassNode var1) {
+      if (var1.superName != null && var0.resolve(var1.superName).source() == Source.UNKNOWN) {
+         return false;
+      } else {
+         for (String var3 : var1.interfaces) {
+            if (var0.resolve(var3).source() == Source.UNKNOWN) {
+               return false;
             }
-        }
-        return entries;
-    }
+         }
+
+         return true;
+      }
+   }
+
+   private static String strategyName(PassContext var0) {
+      String var1 = var0.config().option("renamer.strategy", "mixed");
+      if (var1 == null) {
+         return "mixed";
+      } else {
+         String var2 = var1.trim().toLowerCase(Locale.ROOT);
+         return !"disguise".equals(var2) && !"flat".equals(var2) ? "mixed" : var2;
+      }
+   }
+
+   private static Set<String> baitNames(PassContext var0) {
+      HashSet var1 = new HashSet();
+      if ("flat".equals(strategyName(var0))) {
+         return var1;
+      } else {
+         String var2 = var0.config().option("renamer.baitNames", "main,run,start");
+         if (var2 == null) {
+            return var1;
+         } else {
+            for (String var6 : var2.split(",")) {
+               String var7 = var6.trim();
+               if (!var7.isEmpty()) {
+                  var1.add(var7);
+               }
+            }
+
+            return var1;
+         }
+      }
+   }
+
+   private static String uniqueDecoy(Hierarchy var0, Set<String> var1, NameGenerator var2, String var3, Random var4) {
+      for (int var5 = 0; var5 < 64; var5++) {
+         String var6 = var3 + "/" + DecoyNames.simpleName(var4);
+         if (!var1.contains(var6) && !var0.isKnown(var6) && !DecoyNames.existsInJdk(var6)) {
+            var1.add(var6);
+            return var6;
+         }
+      }
+
+      return uniqueClass(var0, var1, var2, var3);
+   }
+
+   private static String uniqueClass(Hierarchy var0, Set<String> var1, NameGenerator var2, String var3) {
+      for (int var4 = 0; var4 < 10000; var4++) {
+         String var5 = var2.next();
+         String var6 = var3.isEmpty() ? var5 : var3 + "/" + var5;
+         if (!var1.contains(var6) && !var0.isKnown(var6)) {
+            var1.add(var6);
+            return var6;
+         }
+      }
+
+      throw new IllegalStateException("Unable to allocate a unique class name in package " + var3);
+   }
+
+   private static String uniqueMember(NameGenerator var0, String var1, Collection<String> var2) {
+      for (int var3 = 0; var3 < 10000; var3++) {
+         String var4 = var0.next();
+         if (!var4.equals(var1) && !var2.contains(var4)) {
+            return var4;
+         }
+      }
+
+      throw new IllegalStateException("Unable to allocate a unique member name");
+   }
+
+   private static String packageOf(String var0) {
+      int var1 = var0.lastIndexOf(47);
+      return var1 < 0 ? "" : var0.substring(0, var1);
+   }
+
+   private static int depth(String var0) {
+      int var1 = 0;
+      int var2 = var0.lastIndexOf(47);
+
+      for (int var3 = var2 + 1; var3 < var0.length(); var3++) {
+         if (var0.charAt(var3) == '$') {
+            var1++;
+         }
+      }
+
+      return var1;
+   }
+
+   private static Path mappingPath(UmbraConfig var0) {
+      Path var1 = Paths.get(var0.renamer().mappingFile());
+      if (var1.isAbsolute()) {
+         return var1;
+      } else {
+         Path var2 = var0.output().toAbsolutePath().getParent();
+         return var2 == null ? var1 : var2.resolve(var1);
+      }
+   }
+
+   private static Set<String> agentEntryClasses(ClassPool var0, Map<String, ClassNode> var1) {
+      HashSet var2 = new HashSet();
+      Resource var3 = var0.resource("META-INF/MANIFEST.MF");
+      if (var3 == null) {
+         return var2;
+      } else {
+         Map var4 = Jars.parseManifest(var3.bytes());
+
+         for (String var8 : new String[]{"Premain-Class", "Agent-Class", "Launcher-Agent-Class"}) {
+            String var9 = (String)var4.get(var8);
+            if (var9 != null && !var9.trim().isEmpty()) {
+               String var10 = var9.trim().replace('.', '/');
+               if (var1.containsKey(var10)) {
+                  var2.add(var10);
+               }
+            }
+         }
+
+         return var2;
+      }
+   }
+
+   private static final class UmbraRemapper extends Remapper {
+   private final Hierarchy hierarchy;
+   private final MappingSet mappings;
+   private final Set<String> memberRenamable;
+   private final Map<String, String> packageMap;
+   private final boolean rewriteClassStrings;
+   private final Set<String> rewriteStrings;
+
+   UmbraRemapper(Hierarchy var1, MappingSet var2, Set<String> var3, Map<String, String> var4, boolean var5, Set<String> var6) {
+      this.hierarchy = var1;
+      this.mappings = var2;
+      this.memberRenamable = var3;
+      this.packageMap = var4;
+      this.rewriteClassStrings = var5;
+      this.rewriteStrings = var6;
+   }
+
+   public String mapPackageName(String var1) {
+      String var2 = this.packageMap.get(var1);
+      return var2 == null ? var1 : var2;
+   }
+
+   public String map(String var1) {
+      return this.mappings.mappedClass(var1);
+   }
+
+   public Object mapValue(Object var1) {
+      if (this.rewriteClassStrings && var1 instanceof String) {
+         String var2 = (String)var1;
+         String var3 = this.rewriteDescriptorText(var2);
+         if (var3 != null && mentionsKnownClass(var2, this.rewriteStrings)) {
+            return var3;
+         }
+
+         if (this.rewriteStrings.contains(var2)) {
+            String var4 = var2.replace('.', '/');
+            String var5 = this.mappings.mappedClass(var4);
+            if (!var5.equals(var4)) {
+               return var2.indexOf(47) < 0 ? var5.replace('/', '.') : var5;
+            }
+         }
+      }
+
+      return super.mapValue(var1);
+   }
+
+   private static boolean mentionsKnownClass(String var0, Set<String> var1) {
+      for (String var3 : var1) {
+         if (var3.indexOf(47) >= 0 && var0.indexOf(var3) >= 0) {
+            return true;
+         }
+      }
+
+      return false;
+   }
+
+   private String rewriteDescriptorText(String var1) {
+      if (var1.length() < 3) {
+         return null;
+      } else {
+         boolean var2 = var1.charAt(0) == '(';
+         boolean var3 = var1.charAt(0) == 'L' && var1.charAt(var1.length() - 1) == ';';
+         if (!var2 && !var3) {
+            return null;
+         } else {
+            StringBuilder var4 = new StringBuilder(var1.length() + 16);
+            boolean var5 = false;
+            int var6 = 0;
+
+            while (var6 < var1.length()) {
+               char var7 = var1.charAt(var6);
+               if (var7 == 'L') {
+                  int var8 = var1.indexOf(59, var6);
+                  if (var8 > var6 + 1) {
+                     String var9 = var1.substring(var6 + 1, var8);
+                     if (isInternalName(var9)) {
+                        String var10 = this.mappings.mappedClass(var9);
+                        if (!var10.equals(var9)) {
+                           var4.append('L').append(var10).append(';');
+                           var5 = true;
+                           var6 = var8 + 1;
+                           continue;
+                        }
+                     }
+                  }
+               }
+
+               var4.append(var7);
+               var6++;
+            }
+
+            return var5 ? var4.toString() : null;
+         }
+      }
+   }
+
+   private static boolean isInternalName(String var0) {
+      if (var0.isEmpty()) {
+         return false;
+      } else {
+         for (int var1 = 0; var1 < var0.length(); var1++) {
+            char var2 = var0.charAt(var1);
+            if (var2 == '.' || var2 == ';' || var2 == '[' || var2 == '(' || var2 == ')' || var2 == ' ') {
+               return false;
+            }
+         }
+
+         return true;
+      }
+   }
+
+   public String mapMethodName(String var1, String var2, String var3) {
+      if (var2.startsWith("<")) {
+         return var2;
+      } else {
+         ClassInfo var4 = this.hierarchy.resolveMethod(var1, var2, var3);
+         return var4 != null && this.memberRenamable.contains(var4.name()) ? this.mappings.mappedMethod(var2, var3) : var2;
+      }
+   }
+
+   public String mapFieldName(String var1, String var2, String var3) {
+      ClassInfo var4 = this.hierarchy.resolveField(var1, var2, var3);
+      return var4 != null && this.memberRenamable.contains(var4.name()) ? this.mappings.mappedField(var2, var3) : var2;
+   }
+
+   public String mapInvokeDynamicMethodName(String var1, String var2) {
+      return var1;
+   }
+
+   public String mapRecordComponentName(String var1, String var2, String var3) {
+      return this.mapFieldName(var1, var2, var3);
+   }
+}
+
 }

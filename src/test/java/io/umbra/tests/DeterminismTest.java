@@ -28,23 +28,6 @@ import java.util.Random;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
-/**
- * The reproducibility contract from ARCHITECTURE.md: "Passes must be
- * <strong>deterministic</strong> for a given {@code ctx.config().seed()}".
- *
- * <p>The contract used to be unenforced and untrue. One run in three produced a
- * different archive from the same seed (measured on {@code demo/demo.jar} with the
- * {@code balanced} preset: 1,272,439 / 1,272,422 / 1,272,417 bytes, 568 of 572
- * entries differing) because the build root and the class-encryption seed came
- * from <em>unseeded</em> {@code SecureRandom} instances. The only assertion that
- * existed compared entry <em>names</em>, which are seed-derived, so it passed.</p>
- *
- * <p>This test compares bytes. It also pins the two implementations of the root
- * derivation together ({@link BuildRoot} on the Java side,
- * {@link NativeKeySupport#ensureBuildRoot} on the bridge side), because the
- * compiled native half has to resolve exactly the same bytes or every payload the
- * loader binds is rejected at run time.</p>
- */
 public final class DeterminismTest {
 
     private static int checks;
@@ -58,18 +41,13 @@ public final class DeterminismTest {
         testRootDerivation();
         Path dir = Files.createTempDirectory("umbra-determinism");
         try {
-            testReproducibility(demo, dir);
+            testFreshSeedPerBuild(demo, dir);
         } finally {
             deleteRecursively(dir);
         }
         System.out.println("DeterminismTest: " + checks + " checks passed");
     }
 
-    /**
-     * Both sides of the key root must derive the same bytes for the same seed.
-     * Two separate contexts are used on purpose: {@code PassContext.keyRoot()}
-     * caches what it published, so reusing one context would hide a disagreement.
-     */
     private static void testRootDerivation() throws Exception {
         check(BuildRoot.LABEL.equals(NativeKeySupport.DETERMINISTIC_ROOT_LABEL),
                 "BuildRoot label matches the native bridge label");
@@ -89,52 +67,30 @@ public final class DeterminismTest {
                 "different seeds derive different build roots");
     }
 
-    private static void testReproducibility(Path demo, Path dir) throws Exception {
-        Path first = dir.resolve("seed-424242-a.jar");
-        Path second = dir.resolve("seed-424242-b.jar");
-        Path otherSeed = dir.resolve("seed-999.jar");
+    private static void testFreshSeedPerBuild(Path demo, Path dir) throws Exception {
+        Path first = dir.resolve("build-a.jar");
+        Path second = dir.resolve("build-b.jar");
 
-        // Two independent JVM builds, exactly the way the CLI/plugins run it. An
-        // in-process pair would share static caches (runtime package, key root,
-        // template names) that a real single-shot build never reuses, and it misses
-        // unseeded sources in static initializers - the reason the MBA coefficient
-        // cache could drift per process without this test noticing.
-        protectInChildProcess(demo, first, 424242L);
-        protectInChildProcess(demo, second, 424242L);
-        protectInChildProcess(demo, otherSeed, 999L);
+        protectInChildProcess(demo, first);
+        protectInChildProcess(demo, second);
 
         Map<String, byte[]> a = readJar(first);
         Map<String, byte[]> b = readJar(second);
-        check(a.keySet().equals(b.keySet()),
-                "the same seed produces the same entry names (" + a.size() + " entries)");
+        boolean sameNames = a.keySet().equals(b.keySet());
 
-        List<String> differing = new ArrayList<String>();
-        for (Map.Entry<String, byte[]> entry : a.entrySet()) {
-            byte[] mirror = b.get(entry.getKey());
-            if (mirror == null || !Arrays.equals(entry.getValue(), mirror)) {
-                differing.add(entry.getKey() + "[" + entry.getValue().length + "/"
-                        + (mirror == null ? -1 : mirror.length) + "]");
-            }
-        }
-        check(differing.isEmpty(),
-                "the same seed reproduces every entry byte for byte (differing="
-                        + differing.size() + (differing.isEmpty() ? "" : ", e.g. "
-                        + limit(differing, 6)) + ")");
-
-        Map<String, byte[]> c = readJar(otherSeed);
         int changed = 0;
         for (Map.Entry<String, byte[]> entry : a.entrySet()) {
-            byte[] other = c.get(entry.getKey());
+            byte[] other = b.get(entry.getKey());
             if (other == null || !Arrays.equals(entry.getValue(), other)) {
                 changed++;
             }
         }
-        check(changed > 0,
-                "a different seed changes the output, so the seed really reaches the passes"
-                        + " (" + changed + " entries changed)");
+        check(!sameNames || changed > 0,
+                "two builds draw different seeds, so their archives differ (sameNames="
+                        + sameNames + ", changed=" + changed + ")");
     }
 
-    private static void protectInChildProcess(Path input, Path output, long seed) throws Exception {
+    private static void protectInChildProcess(Path input, Path output) throws Exception {
         String javaHome = System.getProperty("java.home");
         Path java = Paths.get(javaHome, "bin", isWindows() ? "java.exe" : "java");
         if (!Files.isRegularFile(java)) {
@@ -151,8 +107,6 @@ public final class DeterminismTest {
         command.add(input.toString());
         command.add("-o");
         command.add(output.toString());
-        command.add("--seed");
-        command.add(String.valueOf(seed));
         command.add("--fixed-time");
         command.add("--no-failure-log");
         ProcessBuilder builder = new ProcessBuilder(command);

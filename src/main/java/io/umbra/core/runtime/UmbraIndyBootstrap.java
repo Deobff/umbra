@@ -13,21 +13,6 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 
-/**
- * Invokedynamic bootstrap used to hide member references and string constants.
- *
- * <p>This is a runtime template: its bytecode is copied into the output JAR
- * under a randomized name and must stay self-contained (no references to other
- * Umbra classes). The member-reference bootstraps decrypt their bootstrap
- * arguments lazily on the first invocation; the string bootstrap returns a
- * constant {@code CallSite} bound to the decrypted, interned value so later
- * calls are a plain field/constant load.</p>
- *
- * <p>Key derivation mirrors {@code io.umbra.core.util.Cipher}: the 64-bit
- * member/legacy keys use the ChaCha20 legacy scheme, while string payloads use
- * the per-class/per-site derivation shared with
- * {@code io.umbra.core.runtime.crypto.UmbraCrypto}.</p>
- */
 public final class UmbraIndyBootstrap {
 
     private static final String ALGORITHM = "@@ALG@@";
@@ -111,11 +96,6 @@ public final class UmbraIndyBootstrap {
         return Class.forName(owner.replace('/', '.'), true, caller.lookupClass().getClassLoader());
     }
 
-    // Domain words. This template is injected without the crypto helper, so it
-    // cannot reference UmbraCrypto; the numbers must stay equal to
-    // UmbraCrypto.K1, K2, K5, K6,
-    // K7 and K8 (CryptoTest round-trips both pairs through
-    // Cipher so the copies cannot drift).
     private static final int K1 = 1;
     private static final int K2 = 2;
     private static final int K5 = 5;
@@ -144,7 +124,7 @@ public final class UmbraIndyBootstrap {
                 classKey = Base64.getDecoder().decode(classKeyBase64);
             }
             byte[] plain = stringPlain(ciphertext, classKey, siteSeed, siteId);
-            return new String(plain, StandardCharsets.UTF_8).intern();
+            return new String(plain, StandardCharsets.UTF_8);
         } finally {
             Arrays.fill(ciphertext, (byte) 0);
             if (classKey != null) {

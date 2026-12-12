@@ -5,12 +5,6 @@ import io.umbra.core.api.PassContext;
 
 import java.util.Set;
 
-/**
- * Default {@link NativeBridge}: reports that no native toolchain is installed.
- *
- * <p>Enterprise integrations can replace this class at the composition root
- * without changing the core pipeline.</p>
- */
 public final class NoopNativeBridge implements NativeBridge {
 
     @Override

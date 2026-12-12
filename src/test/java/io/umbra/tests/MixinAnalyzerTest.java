@@ -17,15 +17,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 
-/**
- * Plain-main tests for {@link MixinAnalyzer}.
- *
- * <p>Synthetic {@code ClassNode}s are built with the ASM tree API; no Minecraft
- * or Mixin dependency is needed because the analyzer only reads annotation
- * descriptors. Arrays are represented as {@code List} values, exactly like
- * {@code ClassReader} produces them, so the test exercises the same shape the
- * production scan sees.</p>
- */
 public final class MixinAnalyzerTest {
 
     private static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";
@@ -63,7 +54,6 @@ public final class MixinAnalyzerTest {
             "    }",
             "  }",
             "}");
-
 
     private static int checks;
 
@@ -350,12 +340,6 @@ public final class MixinAnalyzerTest {
         checkUniqueAndSorted(analysis);
     }
 
-
-    /**
-     * Forge 1.12-1.16 mixins write the target member in the pre-obfuscation
-     * namespace and rely on the refmap to reach the production name, so the
-     * production name has to survive renaming as well.
-     */
     private static void testRefmapMapping() {
         ClassNode mixin = newClass("mod/mixins/RefmapMixin");
         addClassAnnotation(mixin, true, annotation(MIXIN,

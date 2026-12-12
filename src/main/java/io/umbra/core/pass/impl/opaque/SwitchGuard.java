@@ -9,11 +9,6 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TableSwitchInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-/**
- * Donor {@code SwitchJumpRenderer}: the low bit of {@code state ^ seed} selects
- * the body through a two-entry {@code tableswitch}; the other entry is the dead
- * block.
- */
 public final class SwitchGuard implements PredicateRenderer {
 
     @Override

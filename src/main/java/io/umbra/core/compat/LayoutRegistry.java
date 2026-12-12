@@ -6,23 +6,6 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
-/**
- * Associates the detected layout with the {@link ClassPool} being processed.
- *
- * <p>{@code Jars.read} attaches the context before any pass runs, so owner code
- * (passes, post-processors, CLI tooling) can query the layout without receiving
- * new engine state:</p>
- *
- * <pre>
- * JarLayout layout = LayoutRegistry.layout(ctx.classes());
- * if (!layout.isFlat()) {
- *     // nested layout: do not install a root-level launcher / archive post-processor
- * }
- * </pre>
- *
- * <p>The map is keyed by pool identity and holds the pool weakly, so a finished
- * run leaves no global state behind.</p>
- */
 public final class LayoutRegistry {
 
     private static final Map<ClassPool, LayoutContext> CONTEXTS =

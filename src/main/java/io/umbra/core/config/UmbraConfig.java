@@ -7,12 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Immutable Umbra configuration.
- *
- * <p>Instances are created through {@link Builder}; the CLI, the GUI and tests
- * all build the same model so that a configuration round-trips between them.</p>
- */
 public final class UmbraConfig {
 
     private final Path input;
@@ -22,7 +16,6 @@ public final class UmbraConfig {
     private final List<String> softKeep;
     private final long seed;
     private final boolean preserveTimestamps;
-    private final boolean dryRun;
     private final String preset;
     private final boolean keepPublicApi;
     private final boolean softKeepPublicApi;
@@ -30,14 +23,12 @@ public final class UmbraConfig {
     private final ReflectionOptions reflection;
     private final TrimOptions trim;
     private final ParameterOptions parameterObfuscation;
-    private final LicenseOptions license;
     private final ResourceOptions resources;
     private final ReferenceOptions referenceObfuscation;
     private final ExceptionOptions exceptionObfuscation;
     private final IncrementalOptions incremental;
     private final VirtualizationOptions methodVirtualization;
     private final AntiLlmOptions antiLlm;
-    private final AuthGateOptions authGate;
     private final boolean antiDebug;
 
     private final RenamerOptions renamer;
@@ -61,7 +52,6 @@ public final class UmbraConfig {
         this.softKeep = Collections.unmodifiableList(new ArrayList<String>(b.softKeep));
         this.seed = b.seed;
         this.preserveTimestamps = b.preserveTimestamps;
-        this.dryRun = b.dryRun;
         this.preset = b.preset;
         this.keepPublicApi = b.keepPublicApi;
         this.softKeepPublicApi = b.softKeepPublicApi;
@@ -69,14 +59,12 @@ public final class UmbraConfig {
         this.reflection = b.reflection;
         this.trim = b.trim;
         this.parameterObfuscation = b.parameterObfuscation;
-        this.license = b.license;
         this.resources = b.resources;
         this.referenceObfuscation = b.referenceObfuscation;
         this.exceptionObfuscation = b.exceptionObfuscation;
         this.incremental = b.incremental;
         this.methodVirtualization = b.methodVirtualization;
         this.antiLlm = b.antiLlm;
-        this.authGate = b.authGate;
         this.antiDebug = b.antiDebug;
         this.renamer = b.renamer;
         this.stringEncryption = b.stringEncryption;
@@ -108,14 +96,12 @@ public final class UmbraConfig {
         builder.reflection(reflectionOptions(builder.reflection, options));
         builder.trim(trimOptions(builder.trim, options));
         builder.parameterObfuscation(parameterOptions(builder.parameterObfuscation, options));
-        builder.license(licenseOptions(builder.license, options));
         builder.resources(resourceOptions(builder.resources, options));
         builder.referenceObfuscation(referenceOptions(builder.referenceObfuscation, options));
         builder.exceptionObfuscation(exceptionOptions(builder.exceptionObfuscation, options));
         builder.incremental(incrementalOptions(builder.incremental, options));
         builder.methodVirtualization(virtualizationOptions(builder.methodVirtualization, options));
         builder.antiLlm(antiLlmOptions(builder.antiLlm, options));
-        builder.authGate(authGateOptions(builder.authGate, options));
         builder.junk(junkOptions(builder.junk, options));
     }
 
@@ -336,19 +322,6 @@ public final class UmbraConfig {
                 overrideBool(o, base.enabled(), "parameterObfuscation.enabled"));
     }
 
-    private static LicenseOptions licenseOptions(LicenseOptions base, Map<String, String> o) {
-        if (!sectionPresent(o, "license.")) {
-            return base;
-        }
-        return new LicenseOptions(
-                overrideBool(o, base.enabled(), "license.enabled"),
-                overrideStr(o, base.file(), "license.file"),
-                overrideStr(o, base.publicKey(), "license.publicKey"),
-                overrideBool(o, base.require(), "license.require"),
-                overrideList(o, base.requiredFeatures(), "license.features"),
-                overrideStr(o, base.server(), "license.server"));
-    }
-
     private static ResourceOptions resourceOptions(ResourceOptions base, Map<String, String> o) {
         if (!sectionPresent(o, "resources.")) {
             return base;
@@ -418,21 +391,6 @@ public final class UmbraConfig {
                 overrideBool(o, base.shieldVirtualization(), "antiLlm.shieldVirtualization"));
     }
 
-    private static AuthGateOptions authGateOptions(AuthGateOptions base, Map<String, String> o) {
-        if (!sectionPresent(o, "authGate.")) {
-            return base;
-        }
-        return new AuthGateOptions(
-                overrideBool(o, base.enabled(), "authGate.enabled"),
-                overrideStr(o, base.server(), "authGate.server"),
-                overrideStr(o, base.software(), "authGate.software"),
-                overrideStr(o, base.title(), "authGate.title"),
-                overrideBool(o, base.allowRegister(), "authGate.register", "authGate.allowRegister"),
-                overrideStr(o, base.cacheFile(), "authGate.cacheFile", "authGate.cache"),
-                overrideInt(o, base.timeoutMs(), "authGate.timeoutMs"),
-                overrideList(o, base.entryPoints(), "authGate.entryPoints"));
-    }
-
     private static JunkOptions junkOptions(JunkOptions base, Map<String, String> o) {
         if (!sectionPresent(o, "junk.", "junkMembers.")) {
             return base;
@@ -450,7 +408,6 @@ public final class UmbraConfig {
     public List<String> softKeep() { return softKeep; }
     public long seed() { return seed; }
     public boolean preserveTimestamps() { return preserveTimestamps; }
-    public boolean dryRun() { return dryRun; }
     public String preset() { return preset; }
     public boolean keepPublicApi() { return keepPublicApi; }
     public boolean softKeepPublicApi() { return softKeepPublicApi; }
@@ -458,14 +415,12 @@ public final class UmbraConfig {
     public ReflectionOptions reflection() { return reflection; }
     public TrimOptions trim() { return trim; }
     public ParameterOptions parameterObfuscation() { return parameterObfuscation; }
-    public LicenseOptions license() { return license; }
     public ResourceOptions resources() { return resources; }
     public ReferenceOptions referenceObfuscation() { return referenceObfuscation; }
     public ExceptionOptions exceptionObfuscation() { return exceptionObfuscation; }
     public IncrementalOptions incremental() { return incremental; }
     public VirtualizationOptions methodVirtualization() { return methodVirtualization; }
     public AntiLlmOptions antiLlm() { return antiLlm; }
-    public AuthGateOptions authGate() { return authGate; }
     public boolean antiDebug() { return antiDebug; }
     public RenamerOptions renamer() { return renamer; }
     public StringEncryptionOptions stringEncryption() { return stringEncryption; }
@@ -526,7 +481,6 @@ public final class UmbraConfig {
         b.softKeep.addAll(softKeep);
         b.seed = seed;
         b.preserveTimestamps = preserveTimestamps;
-        b.dryRun = dryRun;
         b.preset = preset;
         b.keepPublicApi = keepPublicApi;
         b.softKeepPublicApi = softKeepPublicApi;
@@ -534,14 +488,12 @@ public final class UmbraConfig {
         b.reflection = reflection;
         b.trim = trim;
         b.parameterObfuscation = parameterObfuscation;
-        b.license = license;
         b.resources = resources;
         b.referenceObfuscation = referenceObfuscation;
         b.exceptionObfuscation = exceptionObfuscation;
         b.incremental = incremental;
         b.methodVirtualization = methodVirtualization;
         b.antiLlm = antiLlm;
-        b.authGate = authGate;
         b.antiDebug = antiDebug;
         b.renamer = renamer;
         b.stringEncryption = stringEncryption;
@@ -563,9 +515,8 @@ public final class UmbraConfig {
         private final List<Path> libraries = new ArrayList<Path>();
         private final List<String> keep = new ArrayList<String>();
         private final List<String> softKeep = new ArrayList<String>();
-        private long seed = 0x5A17L;
+        private long seed = new java.security.SecureRandom().nextLong();
         private boolean preserveTimestamps = true;
-        private boolean dryRun = false;
         private String preset = "";
         private boolean keepPublicApi = false;
         private boolean softKeepPublicApi = false;
@@ -573,15 +524,12 @@ public final class UmbraConfig {
         private ReflectionOptions reflection = new ReflectionOptions(true);
         private TrimOptions trim = new TrimOptions(false, true, true);
         private ParameterOptions parameterObfuscation = new ParameterOptions(false);
-        private LicenseOptions license = new LicenseOptions(false, "", "", false);
         private ResourceOptions resources = new ResourceOptions(false);
         private ReferenceOptions referenceObfuscation = new ReferenceOptions(false);
         private ExceptionOptions exceptionObfuscation = new ExceptionOptions(false);
         private IncrementalOptions incremental = new IncrementalOptions(false, "", "umbra-incremental.tsv");
         private VirtualizationOptions methodVirtualization = new VirtualizationOptions(false, 2000, 0);
         private AntiLlmOptions antiLlm = new AntiLlmOptions(false, 2, 2, 1, 12, true);
-        private AuthGateOptions authGate = new AuthGateOptions(false, "", "", "Software Authorization",
-                true, "", 5000, Collections.<String>emptyList());
         private boolean antiDebug = false;
 
         private RenamerOptions renamer = new RenamerOptions(true, "", false, "", true, true, true,
@@ -605,7 +553,6 @@ public final class UmbraConfig {
         public Builder softKeep(List<String> values) { this.softKeep.clear(); if (values != null) this.softKeep.addAll(values); return this; }
         public Builder seed(long value) { this.seed = value; return this; }
         public Builder preserveTimestamps(boolean value) { this.preserveTimestamps = value; return this; }
-        public Builder dryRun(boolean value) { this.dryRun = value; return this; }
         public Builder preset(String value) { this.preset = value == null ? "" : value; return this; }
         public Builder keepPublicApi(boolean value) { this.keepPublicApi = value; return this; }
         public Builder softKeepPublicApi(boolean value) { this.softKeepPublicApi = value; return this; }
@@ -613,14 +560,12 @@ public final class UmbraConfig {
         public Builder reflection(ReflectionOptions value) { this.reflection = value; return this; }
         public Builder trim(TrimOptions value) { this.trim = value; return this; }
         public Builder parameterObfuscation(ParameterOptions value) { this.parameterObfuscation = value; return this; }
-        public Builder license(LicenseOptions value) { this.license = value; return this; }
         public Builder resources(ResourceOptions value) { this.resources = value; return this; }
         public Builder referenceObfuscation(ReferenceOptions value) { this.referenceObfuscation = value; return this; }
         public Builder exceptionObfuscation(ExceptionOptions value) { this.exceptionObfuscation = value; return this; }
         public Builder incremental(IncrementalOptions value) { this.incremental = value; return this; }
         public Builder methodVirtualization(VirtualizationOptions value) { this.methodVirtualization = value; return this; }
         public Builder antiLlm(AntiLlmOptions value) { this.antiLlm = value; return this; }
-        public Builder authGate(AuthGateOptions value) { this.authGate = value; return this; }
         public Builder antiDebug(boolean value) { this.antiDebug = value; return this; }
         public Builder renamer(RenamerOptions value) { this.renamer = value; return this; }
         public Builder stringEncryption(StringEncryptionOptions value) { this.stringEncryption = value; return this; }
@@ -913,42 +858,7 @@ public final class UmbraConfig {
         public boolean enabled() { return enabled; }
     }
 
-    public static final class LicenseOptions {
-        private final boolean enabled;
-        private final String file;
-        private final String publicKey;
-        private final boolean require;
-        private final List<String> requiredFeatures;
-        private final String server;
 
-        public LicenseOptions(boolean enabled, String file, String publicKey, boolean require) {
-            this(enabled, file, publicKey, require, Collections.<String>emptyList(), "");
-        }
-
-        public LicenseOptions(boolean enabled, String file, String publicKey, boolean require,
-                              List<String> requiredFeatures) {
-            this(enabled, file, publicKey, require, requiredFeatures, "");
-        }
-
-        public LicenseOptions(boolean enabled, String file, String publicKey, boolean require,
-                              List<String> requiredFeatures, String server) {
-            this.enabled = enabled;
-            this.file = file == null ? "" : file;
-            this.publicKey = publicKey == null ? "" : publicKey;
-            this.require = require;
-            this.requiredFeatures = Collections.unmodifiableList(new ArrayList<String>(
-                    requiredFeatures == null ? Collections.<String>emptyList() : requiredFeatures));
-            this.server = server == null ? "" : server;
-        }
-
-        public boolean enabled() { return enabled; }
-        public String file() { return file; }
-        public String publicKey() { return publicKey; }
-        public boolean require() { return require; }
-        public List<String> requiredFeatures() { return requiredFeatures; }
-
-        public String server() { return server; }
-    }
 
     public static final class ResourceOptions {
         private final boolean rewriteContent;
@@ -1086,40 +996,4 @@ public final class UmbraConfig {
         public int fields() { return fields; }
     }
 
-    public static final class AuthGateOptions {
-        private final boolean enabled;
-        private final String server;
-        private final String software;
-        private final String title;
-        private final boolean allowRegister;
-        private final String cacheFile;
-        private final int timeoutMs;
-        private final List<String> entryPoints;
-
-        public AuthGateOptions(boolean enabled, String server, String software, String title,
-                               boolean allowRegister, String cacheFile, int timeoutMs,
-                               List<String> entryPoints) {
-            this.enabled = enabled;
-            this.server = server == null ? "" : server.trim();
-            this.software = software == null ? "" : software.trim();
-            this.title = title == null || title.trim().isEmpty()
-                    ? "Software Authorization" : title.trim();
-            this.allowRegister = allowRegister;
-            this.cacheFile = cacheFile == null ? "" : cacheFile.trim();
-            this.timeoutMs = Math.max(250, timeoutMs);
-            this.entryPoints = Collections.unmodifiableList(new ArrayList<String>(
-                    entryPoints == null ? Collections.<String>emptyList() : entryPoints));
-        }
-
-        public boolean enabled() { return enabled; }
-        public String server() { return server; }
-        public String software() { return software; }
-        public String title() { return title; }
-        public boolean allowRegister() { return allowRegister; }
-
-        public String cacheFile() { return cacheFile; }
-        public int timeoutMs() { return timeoutMs; }
-
-        public List<String> entryPoints() { return entryPoints; }
-    }
 }

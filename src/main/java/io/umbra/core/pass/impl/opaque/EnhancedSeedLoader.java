@@ -10,21 +10,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 
 import java.util.Random;
 
-/**
- * Donor {@code EnhancedStaticSeedLoaderRenderer}: the static XOR helper plus the
- * parity carrier the donor's own {@code createInternal} describes but never wires.
- *
- * <p>Two {@code private static int} fields are added to the class, one seeded
- * even and one seeded odd. Every helper call advances the odd field by
- * {@code (even + <odd step>) % 256}, which cannot change its low bit, and the
- * value expression is shaped as {@code x ^ (odd & 1) ^ (odd & 1)} so the result
- * is unchanged while the emitted code depends on a run-time field whose parity
- * is an invariant instead of a literal: the donor's parity predicate.</p>
- *
- * <p>Correctness does not depend on the invariant holding: the two field reads
- * are the same expression, so the pair cancels even on a VM that ignores the
- * constant-value attribute of the fields.</p>
- */
 public final class EnhancedSeedLoader implements SeedLoader {
 
     private final String evenField;
@@ -66,7 +51,7 @@ public final class EnhancedSeedLoader implements SeedLoader {
     @Override
     public void install(ClassState state) {
         InsnList body = new InsnList();
-        // odd = (even + step) % 256 ; even + odd is odd and 256 is even => the field stays odd
+
         body.add(new FieldInsnNode(Opcodes.GETSTATIC, state.node().name, evenField, "I"));
         AsmUtil.pushInt(body, oddStep);
         body.add(new InsnNode(Opcodes.IADD));

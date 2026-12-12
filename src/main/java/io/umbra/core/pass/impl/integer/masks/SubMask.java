@@ -6,12 +6,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * {@code num - value}.
- *
- * <p>Port of {@code polymorph/semi/impl/SubMask.java}: {@code applyInverse} is
- * {@code num + value} and {@code insns()} is {@code push(value); ISUB}.</p>
- */
 public final class SubMask extends IntMask<SubMask> {
     @Override
     public int apply(int num) {

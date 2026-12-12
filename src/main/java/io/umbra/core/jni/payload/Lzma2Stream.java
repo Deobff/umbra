@@ -4,30 +4,8 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
-/**
- * Read-only decoder for a raw LZMA2 stream (the format produced by
- * {@code xz --format=raw --lzma2}, i.e. no container header at all).
- *
- * <p>Ported from the reference implementation's {@code JNICLoader}, which is the
- * only piece of that project that actually runs inside a protected program. The
- * chunk framing is the whole format:</p>
- *
- * <pre>
- * control byte c
- *   c == 0                 end of stream
- *   c == 1 or c &gt;= 224     reset properties and dictionary, then a chunk
- *   c &gt;= 128              LZMA chunk: (c &amp; 0x1F) &lt;&lt; 16 | u16 + 1 output bytes,
- *                          u16 + 1 compressed bytes, optional props byte
- *   c == 2                 stored chunk: u16 + 1 literal bytes, no reset
- * </pre>
- *
- * <p>An LZMA chunk body is {@code props?}, one byte that must be zero, four
- * big-endian code bytes, then {@code compressedSize - 5} bytes of range-coder
- * input stored end-aligned in a 65531-byte buffer.</p>
- */
 public final class Lzma2Stream extends InputStream {
 
-    /** Same default as the the reference implementation loader: 16 MiB, rounded to a multiple of 16. */
     public static final int DEFAULT_DICT_SIZE = 0x1000000;
 
     private final DataInputStream in;

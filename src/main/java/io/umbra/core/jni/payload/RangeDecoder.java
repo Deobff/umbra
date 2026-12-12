@@ -2,13 +2,6 @@ package io.umbra.core.jni.payload;
 
 import java.io.IOException;
 
-/**
- * Binary range decoder for the LZMA probability model.
- *
- * <p>Ported from the reference implementation's {@code RangeDecoder}: the 11-bit
- * multiply, the 2048-total probability scale and the 5-bit adaptation shift are
- * the LZMA constants, so these numbers must not be "improved".</p>
- */
 public abstract class RangeDecoder {
 
     public int range;

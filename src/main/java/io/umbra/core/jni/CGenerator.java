@@ -8,24 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Emits the C source for one native library.
- *
- * <p>The generated translation unit contains:</p>
- * <ul>
- *   <li>a small runtime: lazily resolved {@code jclass} table, lazily resolved
- *       {@code jmethodID}/{@code jfieldID} slot table, Java-compatible
- *       arithmetic/compare helpers and array/reflection helpers,</li>
- *   <li>one C function per transpiled Java method. Every method is a stack
- *       machine over {@code jvalue} slots that mirror JVM operand-stack slots
- *       (long/double take two slots),</li>
- *   <li>{@code Java_<mangled>} exports for every method (short and long form;
- *       the JVM binds native methods through these symbols, so no
- *       {@code RegisterNatives} call is needed), and</li>
- *   <li>a minimal {@code JNI_OnLoad} that only reports the supported JNI
- *       version.</li>
- * </ul>
- */
 public final class CGenerator {
 
     static final String[] RUNTIME_CLASSES = {
@@ -80,7 +62,6 @@ public final class CGenerator {
 
     private static final int LITERAL_MAX = 256;
 
-    /** Domain separation between the member-name pool and the string pool. */
     static final int UMBRA_STR_SALT = 0x5EED;
 
     private String antiDumpLoader;
@@ -195,6 +176,21 @@ public final class CGenerator {
         this.literalKey = key;
     }
 
+    private boolean constantMask = true;
+    private boolean flowNoise = true;
+
+    public void configureConstantMask(boolean enabled) {
+        this.constantMask = enabled;
+    }
+
+    public void configureFlowNoise(boolean enabled) {
+        this.flowNoise = enabled;
+    }
+
+    boolean constantMaskEnabled() { return constantMask; }
+    boolean flowNoiseEnabled() { return flowNoise; }
+    long maskSeed() { return literalKey ^ 0x9E3779B97F4A7C15L; }
+
     public void configureIntrinsics(boolean enabled) {
         this.intrinsics = enabled;
     }
@@ -214,11 +210,6 @@ public final class CGenerator {
     private final Map<String, Integer> idSlots = new LinkedHashMap<String, Integer>();
     private int idSiteCount;
 
-    /**
-     * Allocates one {@code umbra_ids[]} slot per distinct member and reuses it
-     * for every later reference, so N call sites of the same method resolve
-     * the jmethodID once instead of N times.
-     */
     int newIdSite(String owner, String name, String descriptor, boolean isStatic) {
         this.idSiteCount++;
         String key = owner + '\u0000' + name + '\u0000' + descriptor + '\u0000'
@@ -444,17 +435,6 @@ public final class CGenerator {
         out.append('\n');
     }
 
-    /**
-     * Emits the Java string literal pool as encrypted UTF-16 code units.
-     *
-     * <p>The old table was {@code static const char umbra_str_N[]} fed straight
-     * into {@code NewStringUTF}. That only works for modified UTF-8: NUL, emoji and
-     * isolated surrogates were re-encoded by the compiler, and the literal itself
-     * was plaintext inside the library. The pool below keeps the exact
-     * {@code char[]} content, XORs each code unit with the same LCG keystream the
-     * member-name pool uses, and rebuilds it with
-     * {@code NewString(env, jchar[], len)} so UTF-16 semantics are preserved.</p>
-     */
     private void appendStringConstants(StringBuilder out) {
         ByteArrayOutputStream pool = new ByteArrayOutputStream();
         StringBuilder offsets = new StringBuilder();
@@ -521,7 +501,6 @@ public final class CGenerator {
         out.append("}\n\n");
     }
 
-    /** XORs every UTF-16 code unit with the shared LCG keystream. */
     static byte[] encryptUtf16(long key, int index, String value) {
         byte[] out = new byte[value.length() * 2];
         long state = key ^ (long) (index + UMBRA_STR_SALT);
@@ -829,10 +808,7 @@ public final class CGenerator {
     }
 
     private void appendBindLoaderExport(StringBuilder out) {
-        // The bind diagnostics used to be unconditional: every protected program printed
-        // the native method names it binds ("umbra-bind-names register=[...]") to stderr
-        // at startup, which both leaked the un-renamed entry points and polluted the
-        // program's output. Keep the code, compile it out by default.
+
         out.append("#ifdef UMBRA_BIND_DIAG\n");
         out.append("static void umbra_bind_stderr(const char* text) {\n");
         out.append("#ifdef _WIN32\n");
@@ -845,9 +821,7 @@ public final class CGenerator {
         out.append("    (void)text;\n");
         out.append("#endif\n");
         out.append("}\n\n");
-        // appendOneBinding() prints the length of the bound name through this helper;
-        // it was referenced but never emitted, so the whole unit failed to link and
-        // native-code silently fell back to Java (native.methods=0).
+
         out.append("static void umbra_bind_stderr_int(int value) {\n");
         out.append("    char digits[16];\n");
         out.append("    int i = 0;\n");
@@ -924,12 +898,7 @@ public final class CGenerator {
         out.append("    umbra_bind_stderr(\"umbra-bind-sig=\");\n");
         out.append("    umbra_bind_stderr(_sig);\n");
         out.append("    umbra_bind_stderr(\"]\\n\");\n");
-        // GetMethodID only looks up *instance* methods; register/verifyChallenge are
-        // static natives, so the old lookup always returned NULL. The code then printed
-        // "umbra-bind-skip" and still returned 0 without binding anything - the
-        // class-encryption + native stack only failed later, as a bare
-        // UnsatisfiedLinkError inside the protected program. GetStaticMethodID is the
-        // matching lookup, and a missing entry point now fails the install.
+
         out.append("    _mid = (*env)->GetStaticMethodID(env, loader, _m.name, _sig);\n");
         out.append("    umbra_bind_stderr(\"umbra-bind-mid=\");\n");
         out.append("    umbra_bind_stderr(_mid == NULL ? \"0\\n\" : \"1\\n\");\n");
@@ -1075,12 +1044,22 @@ public final class CGenerator {
         KeyRootCode.emit(out, root, secret, loaderInternal, forceTaint, gateSecret, gateEnabled,
                 moduleWhitelist, handleScanMs, suspiciousModules);
         out.append('\n');
+        out.append(UmpVmCode.source(secret));
+        out.append('\n');
+        out.append(NativeMapCode.source());
+        out.append(NativeDefineCode.source(loaderInternal));
+        out.append('\n');
+        out.append("static int umbra_define_register(JNIEnv* env);\n");
+        out.append('\n');
         out.append("JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {\n");
         out.append("    JNIEnv* env = NULL;\n");
         out.append("    (void)reserved;\n");
         out.append("    if ((*vm)->GetEnv(vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK");
         out.append(" || env == NULL) {\n");
         out.append("        return JNI_VERSION_1_6;\n");
+        out.append("    }\n");
+        out.append("    if (!ump_vm_selfcheck(").append(hex64(secret)).append("ULL)) {\n");
+        out.append("        return JNI_ERR;\n");
         out.append("    }\n");
         out.append("    /* Nothing here reads a JVM property: the gate allowed dirs come from\n");
         out.append("       environment variables and jvm.dll, so class loading is never re-entered. */\n");
@@ -1089,6 +1068,7 @@ public final class CGenerator {
         out.append("    if (getenv(\"UMBRA_NO_GATE_WATCHDOG\") == NULL) umbra_gate_start_watchdog();\n");
         out.append("#endif\n");
         out.append("    (void)umbra_key_register(env);\n");
+        out.append("    (void)umbra_define_register(env);\n");
         out.append("    return JNI_VERSION_1_6;\n");
         out.append("}\n");
         return out.toString();

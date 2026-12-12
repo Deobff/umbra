@@ -17,26 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Static-initialisation dependency graph of the program.
- *
- * <p>An edge {@code A -> B} means "B must be initialised before A": A's class
- * initialiser reaches a {@code GETSTATIC}/{@code PUTSTATIC} on B or an
- * {@code INVOKESTATIC} into B, so running A first would observe B's fields in
- * their pre-initialisation state. The walk starts at {@code <clinit>} (which is
- * where static field initialisers live) and follows same-class
- * {@code INVOKESTATIC} calls up to {@code maxDepth} levels, because a helper the
- * initialiser calls is part of the same initialisation.</p>
- *
- * <p>Cycles are reported as strongly connected components (Tarjan, iterative so
- * a large archive cannot overflow the stack). The condensation is then ordered
- * dependencies-first with Kahn's algorithm; that order is the report's
- * {@code classInitOrder.order} and the rank the {@code reorderClinit} action
- * sorts statement blocks by.</p>
- *
- * <p>Everything is deterministic: classes are visited in pool order, edges keep
- * discovery order, and the Kahn queue is filled in component order.</p>
- */
 public final class StaticInitGraph {
 
     private final List<String> nodes = new ArrayList<String>();
@@ -131,7 +111,6 @@ public final class StaticInitGraph {
         return null;
     }
 
-    /** Iterative Tarjan; fills {@link #cycles} and the component list. */
     private void computeComponents() {
         Map<String, Integer> index = new LinkedHashMap<String, Integer>();
         Map<String, Integer> low = new LinkedHashMap<String, Integer>();
@@ -199,10 +178,6 @@ public final class StaticInitGraph {
         }
     }
 
-    /**
-     * Kahn over the condensation of the dependency graph, dependencies first.
-     * Component numbering follows {@link #cycles} order for determinism.
-     */
     private void computeOrder() {
         Map<String, Integer> componentOf = new LinkedHashMap<String, Integer>();
         List<List<String>> components = new ArrayList<List<String>>();
@@ -312,13 +287,11 @@ public final class StaticInitGraph {
         return Collections.unmodifiableList(order);
     }
 
-    /** Rank of a class in {@link #order}, or {@code Integer.MAX_VALUE} when unknown. */
     public int rank(String node) {
         Integer value = ranks.get(node);
         return value == null ? Integer.MAX_VALUE : value.intValue();
     }
 
-    /** {@code A->B->A;B->C->B} form used for the meta entry and the warn log. */
     public String cyclesText() {
         StringBuilder builder = new StringBuilder();
         for (int i = 0; i < cycles.size(); i++) {
@@ -337,7 +310,6 @@ public final class StaticInitGraph {
         return builder.toString();
     }
 
-    /** Comma-separated initialisation order, dependencies first. */
     public String orderText() {
         StringBuilder builder = new StringBuilder();
         for (int i = 0; i < order.size(); i++) {

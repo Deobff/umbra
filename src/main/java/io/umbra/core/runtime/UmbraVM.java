@@ -10,20 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Minimal stack-machine interpreter used by virtualized methods.
- *
- * <p>This class is injected into the protected program; it must only depend on
- * the JDK. Values are boxed in {@code Object} form. The supported opcode subset
- * is produced by {@code VirtualizationPass}. Opcodes use the JVM numbering;
- * operands follow the opcode in the {@code code} array. Method, field and type
- * references are strings ({@code "M|owner|name|desc"}, {@code "F|owner|name|desc"},
- * {@code "T|descriptor"}) stored in the {@code refs} array.</p>
- *
- * <p>Virtual calls are resolved through reflection on the static owner type and
- * still dispatch to overrides. This class is not intended to be used directly;
- * it is remapped and injected into the output JAR.</p>
- */
 public final class UmbraVM {
 
     private static final Map<String, Field> FIELDS = new ConcurrentHashMap<String, Field>();

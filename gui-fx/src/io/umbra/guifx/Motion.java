@@ -9,29 +9,12 @@ import javafx.scene.Node;
 import javafx.scene.control.ButtonBase;
 import javafx.util.Duration;
 
-/**
- * Motion primitives for the console shell.
- *
- * <p>Frequency decides everything here. The tree, the segments and the action
- * buttons are used tens of times a day or are keyboard reachable, so they get no
- * entrance animation; only a 0.97 press scale for pointer feedback. Content that
- * swaps in place (a different group, a different view) gets a 160 ms fade so it
- * does not teleport, and rows cascade in once per rebuild. The window itself
- * enters once per launch and is the only place with a slightly longer budget.</p>
- *
- * <p>Properties: opacity and transform only (no layout-triggering properties).
- * Curves: strong ease-out for entrances, strong ease-in-out for on-screen
- * movement. Budget: everything stays under 300 ms.</p>
- */
 final class Motion {
 
-    /** Strong ease-out, cubic-bezier(0.23, 1, 0.32, 1). */
     static final Interpolator EASE_OUT = Interpolator.SPLINE(0.23, 1, 0.32, 1);
 
-    /** Strong ease-in-out, cubic-bezier(0.77, 0, 0.175, 1). */
     static final Interpolator EASE_IN_OUT = Interpolator.SPLINE(0.77, 0, 0.175, 1);
 
-    /** Rows past this index reuse the last delay instead of accumulating more. */
     private static final int STAGGER_LIMIT = 8;
 
     private static final boolean REDUCED = Boolean.getBoolean("Dumbra.fx.reduceMotion")
@@ -50,7 +33,6 @@ final class Motion {
         return Duration.millis(REDUCED ? 0 : millis);
     }
 
-    /** Pointer press feedback: 0.97 down, 1.0 up. Keyboard activation does not scale. */
     static void press(ButtonBase button) {
         if (REDUCED || button == null) {
             return;
@@ -72,7 +54,6 @@ final class Motion {
         transition.play();
     }
 
-    /** One row of a rebuilt list: 6 px rise plus fade, 30 ms between rows. */
     static void rise(Node node, int index) {
         if (node == null) {
             return;
@@ -93,7 +74,6 @@ final class Motion {
         new ParallelTransition(fade, slide).play();
     }
 
-    /** Bridges an in-place content swap: fade in from 4 px below. */
     static void swap(Node node) {
         if (node == null) {
             return;
@@ -109,7 +89,6 @@ final class Motion {
         new ParallelTransition(fade, slide).play();
     }
 
-    /** Window entrance: 0.985 -> 1 keeps a visible shape instead of growing from nothing. */
     static void entrance(Node node) {
         if (node == null) {
             return;
@@ -127,7 +106,6 @@ final class Motion {
         new ParallelTransition(fade, grow).play();
     }
 
-    /** Confirms a state change on the status dot; no motion when reduced. */
     static void pulse(Node node) {
         if (node == null || REDUCED) {
             return;

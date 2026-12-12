@@ -8,18 +8,11 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Mutable in-memory representation of the program being processed.
- *
- * <p>Classes are keyed by internal name. Resources keep their original entry
- * names so that manifests, service descriptors and assets survive a round-trip.
- * Multi-release class entries remember their {@code META-INF/versions/...}
- * prefix.</p>
- */
 public final class ClassPool {
 
     private final Map<String, ClassNode> classes = new LinkedHashMap<String, ClassNode>();
     private final Set<String> generated = new LinkedHashSet<String>();
+    private final Set<String> templates = new LinkedHashSet<String>();
     private final Map<String, String> entryPrefixes = new LinkedHashMap<String, String>();
     private final Map<String, Long> classTimes = new LinkedHashMap<String, Long>();
     private final Map<String, byte[]> originalBytes = new LinkedHashMap<String, byte[]>();
@@ -62,12 +55,31 @@ public final class ClassPool {
         classTimes.put(node.name, Long.valueOf(315532800000L));
     }
 
+    public void markTemplate(String name) {
+        if (name != null) {
+            templates.add(name);
+        }
+    }
+
+    public void unmarkTemplate(String name) {
+        templates.remove(name);
+    }
+
+    public boolean isTemplate(String name) {
+        return templates.contains(name);
+    }
+
+    public Set<String> templateNames() {
+        return Collections.unmodifiableSet(templates);
+    }
+
     public void applyRenames(Map<String, String> oldToNew, Map<String, ClassNode> remapped) {
         Map<String, ClassNode> newClasses = new LinkedHashMap<String, ClassNode>();
         Map<String, String> newPrefixes = new LinkedHashMap<String, String>();
         Map<String, Long> newTimes = new LinkedHashMap<String, Long>();
         Map<String, byte[]> newOriginals = new LinkedHashMap<String, byte[]>();
         Set<String> newGenerated = new LinkedHashSet<String>();
+        Set<String> newTemplates = new LinkedHashSet<String>();
 
         for (String oldName : new java.util.ArrayList<String>(classes.keySet())) {
             String newName = oldToNew.containsKey(oldName) ? oldToNew.get(oldName) : oldName;
@@ -84,6 +96,9 @@ public final class ClassPool {
             if (generated.contains(oldName)) {
                 newGenerated.add(newName);
             }
+            if (templates.contains(oldName)) {
+                newTemplates.add(newName);
+            }
         }
 
         classes.clear();
@@ -96,6 +111,8 @@ public final class ClassPool {
         originalBytes.putAll(newOriginals);
         generated.clear();
         generated.addAll(newGenerated);
+        templates.clear();
+        templates.addAll(newTemplates);
     }
 
     public void replaceClass(String oldName, String newName, ClassNode node) {
@@ -103,6 +120,7 @@ public final class ClassPool {
         Long time = classTimes.remove(oldName);
         byte[] original = originalBytes.remove(oldName);
         boolean wasGenerated = generated.remove(oldName);
+        boolean wasTemplate = templates.remove(oldName);
         classes.remove(oldName);
         classes.put(newName, node);
         entryPrefixes.put(newName, prefix == null ? "" : prefix);
@@ -113,14 +131,11 @@ public final class ClassPool {
         if (wasGenerated) {
             generated.add(newName);
         }
+        if (wasTemplate) {
+            templates.add(newName);
+        }
     }
 
-    /**
-     * Registers an entry that only looks like a class file but whose path does not
-     * name the class inside it: payload data such as code generator templates.
-     * Opaque entries are written back byte-identically at their original path and
-     * never renamed, rewritten, verified or encrypted.
-     */
     public void putOpaque(String entryName, byte[] bytes, long time) {
         if (entryName == null || bytes == null) {
             return;
@@ -148,6 +163,7 @@ public final class ClassPool {
         entryPrefixes.remove(name);
         classTimes.remove(name);
         generated.remove(name);
+        templates.remove(name);
     }
 
     public Map<String, ClassNode> classes() {

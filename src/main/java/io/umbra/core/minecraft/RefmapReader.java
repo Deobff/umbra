@@ -10,32 +10,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Reads Mixin refmaps from the class pool resources.
- *
- * <p>A refmap is a JSON document with a {@code mappings} table (see
- * {@link Refmap}); its file name is declared by the mixin configuration
- * ({@code "refmap": "<mod>-refmap.json"}) and, by convention, contains
- * {@code refmap}. Discovery therefore has two paths:</p>
- *
- * <ol>
- *   <li>every JSON resource whose path mentions {@code mixin} or {@code refmap}
- *       is parsed and classified: a document with a {@code mappings} object is a
- *       refmap, a document with a {@code refmap} string is a mixin configuration
- *       that names one;</li>
- *   <li>every refmap path named by such a configuration is resolved and parsed,
- *       so a refmap that is not called {@code *refmap*.json} is still found.</li>
- * </ol>
- *
- * <p>Every refmap in the archive is merged into one lookup table: a jar ships
- * one refmap per mixin configuration and Mixin resolves all of them at load time,
- * so consulting the union can only add keep rules, never remove one. Malformed
- * documents only produce a note; the caller keeps working with whatever could be
- * parsed.</p>
- */
 final class RefmapReader {
 
-    /** Refmaps are small; anything this large is not a refmap. */
     private static final long MAX_BYTES = 8L * 1024L * 1024L;
 
     private RefmapReader() {
@@ -112,11 +88,6 @@ final class RefmapReader {
         return new Refmap(members, aliases, files);
     }
 
-    /**
-     * Ingests one parsed JSON document.
-     *
-     * @return {@code true} when the document carried a {@code mappings} table
-     */
     private static boolean ingest(String path, Map<String, Object> root,
                                   Map<String, Map<String, String>> members,
                                   Map<String, String> aliases, List<String> files) {
@@ -172,12 +143,6 @@ final class RefmapReader {
         return true;
     }
 
-    /**
-     * Cheap pre-filter: only JSON resources whose path mentions {@code mixin} or
-     * {@code refmap} can be a mixin configuration or a refmap. The comparison is
-     * done without allocating a lower-cased copy, because this runs once per
-     * resource entry and an asset-heavy jar has thousands of them.
-     */
     private static boolean looksLikeMixinMetadata(String path) {
         if (!path.endsWith(".json") && !endsWithIgnoreCase(path, ".json")) {
             return false;
@@ -185,11 +150,6 @@ final class RefmapReader {
         return containsIgnoreCaseFast(path, "mixin") || containsIgnoreCaseFast(path, "refmap");
     }
 
-    /**
-     * Lower-case-first string search: real archives spell paths in lower case, so
-     * the cheap {@code String.contains} intrinsic answers almost every call and
-     * the character loop only runs for exotic entries.
-     */
     private static boolean containsIgnoreCaseFast(String text, String needle) {
         return text.contains(needle) || indexOfIgnoreCase(text, needle) >= 0;
     }
@@ -227,12 +187,6 @@ final class RefmapReader {
         return resource == null ? null : resource.bytes();
     }
 
-    /**
-     * Resolves a refmap path declared inside a mixin configuration. Forge writes
-     * either a jar-relative path or a bare file name; when the exact entry is
-     * missing the first resource with the same file name wins so that configs in
-     * sub-directories still resolve.
-     */
     private static String resolve(ClassPool pool, String raw) {
         if (raw == null) {
             return null;

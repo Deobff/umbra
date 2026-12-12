@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
-/** Compares two Umbra/ProGuard-style mapping files for release reviews. */
 public final class MappingDiff {
 
     private MappingDiff() {

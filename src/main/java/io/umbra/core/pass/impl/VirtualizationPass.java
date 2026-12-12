@@ -2,6 +2,7 @@ package io.umbra.core.pass.impl;
 
 import io.umbra.core.api.Pass;
 import io.umbra.core.api.PassContext;
+import io.umbra.core.pass.impl.LockSafety;
 import io.umbra.core.pass.impl.flow.KeyRootMask;
 import io.umbra.core.runtime.TemplateInjector;
 import io.umbra.core.runtime.UmbraCantrip;
@@ -35,42 +36,18 @@ import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Random;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Method virtualization.
- *
- * <p>Two engines share this pass and are selected per run:</p>
- *
- * <ul>
- *   <li><b>classic</b> ({@code vm2.enabled=false}, default): the original safe
- *       subset. Method bodies are translated into a reduced instruction stream
- *       executed by {@code UmbraVM}; constructors, exception handlers,
- *       {@code NEW}, monitors and {@code invokedynamic} are rejected and the
- *       payload is stored as plain (optionally XOR-shielded) int arrays.</li>
- *   <li><b>VM2</b> ({@code vm2.enabled=true}): the hardened engine. It accepts
- *       try/catch tables (translated into an interpreter-side handler table),
- *       multi-dimensional arrays, interface/virtual/static calls and field
- *       access; skips constructors, monitors, jsr/ret and invokedynamic.
- *       Payloads are serialized into an encrypted, integrity-checked,
- *       optionally nested two-stage stream split across synthetic holder
- *       classes, with per-program opcode permutation and position-masked
- *       operands. The decoder and stack machine live in
- *       {@code UmbraVM2}.</li>
- * </ul>
- *
- * <p>Both engines are deterministic for a given seed (all randomness comes from
- * {@code ctx.random()}), never abort a run for one exotic method, and honour
- * generated/frozen classes and keep rules.</p>
- */
 public final class VirtualizationPass implements Pass {
 
     private static final String ANNOTATION = "Lio/umbra/annotations/MethodVirtualization;";
@@ -84,6 +61,8 @@ public final class VirtualizationPass implements Pass {
             "([I[Ljava/lang/Object;[Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/Object;";
     private static final String VM2_DESC =
             "([I[I[[I[Ljava/lang/Object;)Ljava/lang/Object;";
+    private static final String VM2_HASH_DESC =
+            "([I[I[[I[Ljava/lang/Object;I)Ljava/lang/Object;";
 
     private static final String VM2_LOCALS_DESC = "([Ljava/lang/Object;)Ljava/lang/Object;";
 
@@ -101,6 +80,7 @@ public final class VirtualizationPass implements Pass {
     private String vm2Engine;
     private String vm2EntryName;
     private String vm2BootstrapName;
+    private final List<Vm2Engine> vm2Engines = new ArrayList<Vm2Engine>();
     private Vm2Chunk vm2MapHolder;
     private List<Vm2Dispatch> vm2Payloads = new ArrayList<Vm2Dispatch>();
     private boolean cantripEnabled;
@@ -112,7 +92,7 @@ public final class VirtualizationPass implements Pass {
 
     @Override
     public String name() {
-        return "method-virtualization";
+        return "stack-bytecode-vm";
     }
 
     @Override
@@ -248,6 +228,7 @@ public final class VirtualizationPass implements Pass {
     }
 
     private static boolean eligible(PassContext context, ClassNode owner, MethodNode method, int max) {
+        if (LockSafety.skip(context, method)) return false;
         if ((method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
             return false;
         }
@@ -448,7 +429,8 @@ public final class VirtualizationPass implements Pass {
         } while (context.classes().getClass(name) != null);
 
         NameGenerator names = new NameGenerator(context.random(), "");
-        Holder holder = new Holder(name, names.random(5), names.random(5), names.random(5));
+        Holder holder = new Holder(name, names.random(5), names.random(5), names.random(5),
+                names.random(5), names.random(5), names.random(5));
         Shield shield = null;
         if (context.config().antiLlm().enabled()
                 && context.config().antiLlm().shieldVirtualization()) {
@@ -460,11 +442,11 @@ public final class VirtualizationPass implements Pass {
         node.access = Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SUPER | Opcodes.ACC_SYNTHETIC;
         node.name = name;
         node.superName = "java/lang/Object";
-        node.fields.add(new FieldNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
+        node.fields.add(new FieldNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
                 | Opcodes.ACC_SYNTHETIC, holder.codeField, "[I", null, null));
-        node.fields.add(new FieldNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
+        node.fields.add(new FieldNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
                 | Opcodes.ACC_SYNTHETIC, holder.constantField, "[Ljava/lang/Object;", null, null));
-        node.fields.add(new FieldNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
+        node.fields.add(new FieldNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
                 | Opcodes.ACC_SYNTHETIC, holder.refField, "[Ljava/lang/String;", null, null));
 
         MethodNode clinit = new MethodNode(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
@@ -510,6 +492,9 @@ public final class VirtualizationPass implements Pass {
 
         clinit.maxStack = 6;
         node.methods.add(clinit);
+        node.methods.add(holderAccessor(name, holder.codeField, holder.codeAccessor, "[I"));
+        node.methods.add(holderAccessor(name, holder.constantField, holder.constantAccessor, "[Ljava/lang/Object;"));
+        node.methods.add(holderAccessor(name, holder.refField, holder.refAccessor, "[Ljava/lang/String;"));
 
         context.classes().addGenerated(node);
         context.stats().add("virtualization.holders", 1);
@@ -523,6 +508,7 @@ public final class VirtualizationPass implements Pass {
         } while (context.classes().getClass(holderName) != null);
         NameGenerator names = new NameGenerator(context.random(), "");
         String keyField = names.random(5);
+        String keyAccessor = names.random(5);
         int length = 8;
         int seed = context.random().nextInt();
         int[] keys = new int[length];
@@ -537,7 +523,7 @@ public final class VirtualizationPass implements Pass {
         node.access = Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SUPER | Opcodes.ACC_SYNTHETIC;
         node.name = holderName;
         node.superName = "java/lang/Object";
-        node.fields.add(new FieldNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
+        node.fields.add(new FieldNode(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL
                 | Opcodes.ACC_SYNTHETIC, keyField, "[I", null, null));
 
         MethodNode clinit = new MethodNode(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
@@ -577,10 +563,11 @@ public final class VirtualizationPass implements Pass {
 
         clinit.maxStack = 5;
         node.methods.add(clinit);
+        node.methods.add(holderAccessor(holderName, keyField, keyAccessor, "[I"));
 
         context.classes().addGenerated(node);
         context.stats().add("antiLlm.keyHolders", 1);
-        return new Shield(holderName, keyField, keys);
+        return new Shield(holderName, keyField, keyAccessor, keys);
     }
 
     private static void emitDecryptLoop(InsnList code, String holderName, String codeField, Shield shield) {
@@ -598,7 +585,7 @@ public final class VirtualizationPass implements Pass {
         code.add(new FieldInsnNode(Opcodes.GETSTATIC, holderName, codeField, "[I"));
         code.add(new VarInsnNode(Opcodes.ILOAD, 0));
         code.add(new InsnNode(Opcodes.IALOAD));
-        code.add(new FieldInsnNode(Opcodes.GETSTATIC, shield.holderName, shield.keyField, "[I"));
+        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, shield.holderName, shield.keyAccessor, "()[I", false));
         code.add(new VarInsnNode(Opcodes.ILOAD, 0));
         AsmUtil.pushInt(code, shield.keys.length - 1);
         code.add(new InsnNode(Opcodes.IAND));
@@ -692,9 +679,11 @@ public final class VirtualizationPass implements Pass {
             slot += argument.getSize();
         }
 
-        out.add(new FieldInsnNode(Opcodes.GETSTATIC, holder.name, holder.codeField, "[I"));
-        out.add(new FieldInsnNode(Opcodes.GETSTATIC, holder.name, holder.constantField, "[Ljava/lang/Object;"));
-        out.add(new FieldInsnNode(Opcodes.GETSTATIC, holder.name, holder.refField, "[Ljava/lang/String;"));
+        out.add(new MethodInsnNode(Opcodes.INVOKESTATIC, holder.name, holder.codeAccessor, "()[I", false));
+        out.add(new MethodInsnNode(Opcodes.INVOKESTATIC, holder.name, holder.constantAccessor,
+                "()[Ljava/lang/Object;", false));
+        out.add(new MethodInsnNode(Opcodes.INVOKESTATIC, holder.name, holder.refAccessor,
+                "()[Ljava/lang/String;", false));
         out.add(new VarInsnNode(Opcodes.ALOAD, localsSlot));
         out.add(new MethodInsnNode(Opcodes.INVOKESTATIC, virtualMachine, "run", VM_DESC, false));
         out.add(new VarInsnNode(Opcodes.ASTORE, resultSlot));
@@ -819,6 +808,7 @@ public final class VirtualizationPass implements Pass {
         vm2Engine = null;
         vm2EntryName = null;
         vm2BootstrapName = null;
+        vm2Engines.clear();
         vm2MapHolder = null;
         vm2Payloads = new ArrayList<Vm2Dispatch>();
         int maxMethods = context.config().methodVirtualization().maxMethods();
@@ -873,8 +863,12 @@ public final class VirtualizationPass implements Pass {
             counters.flags |= Vm2Format.FLAG_SEMANTIC;
         }
 
+        String isaDomain = context.config().option("vm2.isaDomain",
+                context.config().preset() == null ? "default" : context.config().preset());
+        Random isaRandom = new Random(context.random().nextLong()
+                ^ (((long) isaDomain.hashCode()) << 32) ^ 0x9E3779B97F4A7C15L);
         int[] sharedEncodedByReal = counters.opcodeMap && !counters.keyedPerm
-                ? Vm2Format.opcodePermutation(context.random()) : null;
+                ? Vm2Format.opcodePermutation(isaRandom) : null;
         int[] mapValues = sharedEncodedByReal == null
                 ? null : Vm2Format.decoderTable(sharedEncodedByReal);
         FusionPlan fusion = counters.fusion ? FusionPlan.create(context) : null;
@@ -971,6 +965,7 @@ public final class VirtualizationPass implements Pass {
         context.stats().add("virtualization.instructions", counters.instructions);
         context.stats().add("virtualization.skipped", counters.skipped);
         context.stats().add("virtualization.vm2.payloads", counters.methods);
+        context.stats().text("vm2.isaDomain", isaDomain);
         context.stats().add("virtualization.vm2.encryptedPayloads", counters.encrypt ? counters.methods : 0);
         context.stats().add("virtualization.vm2.nestedPayloads", counters.nestedPayloads);
         context.stats().add("virtualization.vm2.handlers", counters.handlers);
@@ -1022,16 +1017,62 @@ public final class VirtualizationPass implements Pass {
     }
 
     private void prepareVm2Engine(PassContext context) {
-        String name = TemplateInjector.inject(context.classes(), UmbraVM2.class,
-                RuntimeNames.path("V"), context.config().seed());
-        ClassNode node = context.classes().getClass(name);
-        NameGenerator names = new NameGenerator(context.random(), "");
-        String entry = renameTemplate(node, VM2_ENTRY_TEMPLATE, VM2_DESC, names.random(6));
-        String bootstrap = renameTemplate(node, VM2_BOOTSTRAP_TEMPLATE, VM2_BOOTSTRAP_DESC,
-                names.random(6));
-        vm2EntryName = entry;
-        vm2BootstrapName = bootstrap;
-        vm2Engine = name;
+        int variants = context.config().optionInt("vm2.variants", 1);
+        if (variants < 1) variants = 1;
+        if (variants > 5) variants = 5;
+        for (int i = 0; i < variants; i++) {
+            String name = TemplateInjector.inject(context.classes(), UmbraVM2.class,
+                    RuntimeNames.path("V"), context.config().seed() + i * 0x9E3779B9L);
+            ClassNode node = context.classes().getClass(name);
+            NameGenerator names = new NameGenerator(context.random(), "");
+            String entry = renameTemplate(node, VM2_ENTRY_TEMPLATE, VM2_DESC, names.random(6));
+            renameTemplate(node, VM2_ENTRY_TEMPLATE, VM2_HASH_DESC, entry);
+            for (MethodNode method : node.methods) {
+                for (org.objectweb.asm.tree.AbstractInsnNode insn = method.instructions.getFirst();
+                     insn != null; insn = insn.getNext()) {
+                    if (insn instanceof MethodInsnNode) {
+                        MethodInsnNode call = (MethodInsnNode) insn;
+                        if (node.name.equals(call.owner) && "run".equals(call.name)
+                                && (VM2_DESC.equals(call.desc) || VM2_HASH_DESC.equals(call.desc))) {
+                            call.name = entry;
+                        }
+                    }
+                }
+            }
+            String bootstrap = renameTemplate(node, VM2_BOOTSTRAP_TEMPLATE, VM2_BOOTSTRAP_DESC,
+                    names.random(6));
+            randomizeVm2Handlers(node, entry, bootstrap, context.random());
+            vm2Engines.add(new Vm2Engine(name, entry, bootstrap));
+            if (i == 0) {
+                vm2EntryName = entry;
+                vm2BootstrapName = bootstrap;
+                vm2Engine = name;
+            }
+        }
+    }
+
+    private static void randomizeVm2Handlers(ClassNode node, String entry, String bootstrap, Random random) {
+        Set<String> reserved = new HashSet<String>();
+        reserved.add(entry);
+        reserved.add(bootstrap);
+        for (MethodNode method : node.methods) {
+            if (reserved.contains(method.name)) continue;
+            if ((method.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) == 0) continue;
+            String oldName = method.name;
+            String newName = "h" + Long.toHexString(random.nextLong());
+            method.name = newName;
+            for (MethodNode caller : node.methods) {
+                for (org.objectweb.asm.tree.AbstractInsnNode insn = caller.instructions.getFirst();
+                     insn != null; insn = insn.getNext()) {
+                    if (insn instanceof MethodInsnNode) {
+                        MethodInsnNode call = (MethodInsnNode) insn;
+                        if (node.name.equals(call.owner) && oldName.equals(call.name)) {
+                            call.name = newName;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static String renameTemplate(ClassNode node, String method, String desc,
@@ -1152,6 +1193,53 @@ public final class VirtualizationPass implements Pass {
         code.add(new InsnNode(Opcodes.ATHROW));
     }
 
+    private static void maskVm2Branches(int[] code, int seed) {
+        int[] stateOfPc = stateMap(code.length, seed);
+        int i = 0;
+        while (i < code.length) {
+            int op = code[i++];
+            int slots = Vm2Format.operandSlots(op, code, i);
+            if ((op >= 153 && op <= 167) || op == 198 || op == 199) {
+                if (i < code.length) code[i] = stateOfPc[code[i]];
+            } else if (op >= Vm2Format.SUPER_IF_ICMPEQ_LL && op <= Vm2Format.SUPER_IF_ICMPLE_LL) {
+                if (i + 2 < code.length) code[i + 2] = stateOfPc[code[i + 2]];
+            } else if (op == 170) {
+                int low = code[i + 1];
+                int high = code[i + 2];
+                code[i] = stateOfPc[code[i]];
+                for (int t = 0; t <= high - low; t++) code[i + 3 + t] = stateOfPc[code[i + 3 + t]];
+            } else if (op == 171) {
+                int pairs = code[i + 1];
+                code[i] = stateOfPc[code[i]];
+                for (int t = 0; t < pairs; t++) code[i + 2 + 2 * t + 1] = stateOfPc[code[i + 2 + 2 * t + 1]];
+            }
+            if (slots <= 0) break;
+            i += slots;
+        }
+    }
+
+    private static void encodeVm2Handlers(int[] handlers, int length, int seed) {
+        int[] stateOfPc = stateMap(length, seed);
+        for (int h = 0; h + 3 < handlers.length; h += 4) {
+            if (handlers[h] >= 0) handlers[h] = stateOfPc[handlers[h]];
+            if (handlers[h + 1] >= 0) handlers[h + 1] = stateOfPc[handlers[h + 1]];
+            if (handlers[h + 3] >= 0) handlers[h + 3] = stateOfPc[handlers[h + 3]];
+        }
+    }
+
+    private static int[] stateMap(int length, int seed) {
+        int[] stateOfPc = new int[length];
+        for (int i = 0; i < length; i++) stateOfPc[i] = i;
+        java.util.Random random = new java.util.Random(seed);
+        for (int i = length - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int value = stateOfPc[i];
+            stateOfPc[i] = stateOfPc[j];
+            stateOfPc[j] = value;
+        }
+        return stateOfPc;
+    }
+
     private static String freeDispatchName(ClassNode node, NameGenerator names) {
         for (int attempt = 0; attempt < 512; attempt++) {
             String candidate = names.random(6);
@@ -1252,8 +1340,11 @@ public final class VirtualizationPass implements Pass {
             int[] encodedByReal = counters.keyedPerm
                     ? Vm2Format.keyedPermutation(stage1) : sharedEncodedByReal;
             boolean shadowCalls = counters.callShadow && (forwarder || counters.callShadowAll);
+            Vm2Engine engine = vm2Engines.get(counters.methods % vm2Engines.size());
             Vm2Format.Program program = translateVm2(context, node, method, counters,
                     encodedByReal, indyBridges, fusion, shadowCalls);
+            maskVm2Branches(program.code, meta[7]);
+            encodeVm2Handlers(program.handlers, program.code.length, meta[7]);
             if (program.code.length > 200000) {
                 counters.skipped++;
                 context.log().debug("vm2 skipped %s.%s: payload too large", node.name, method.name);
@@ -1295,8 +1386,8 @@ public final class VirtualizationPass implements Pass {
             meta[3] = encoded.payload.length;
             meta[4] = payloadBlockCount;
             meta[5] = encoded.integrity;
-            Vm2Holder holder = createVm2Holders(context, meta, blocks, mapValues != null);
-            rewriteVm2(context, node, method, payloadId);
+            Vm2Holder holder = createVm2Holders(context, meta, blocks, mapValues != null, mapValues, engine);
+            rewriteVm2(context, node, method, payloadId, engine);
             vm2Payloads.add(new Vm2Dispatch(payloadId, holder.name, holder.entryName));
             counters.methods++;
             counters.instructions += program.code.length;
@@ -1954,6 +2045,11 @@ public final class VirtualizationPass implements Pass {
                                            boolean localCallIds) {
         boolean localCall = false;
         int opcode = insn.getOpcode();
+        if (opcode == Opcodes.IADD || opcode == Opcodes.ISUB) {
+            int base = opcode == Opcodes.IADD ? 240 : 243;
+            emitVm2Opcode(code, opcodeSlots, base + Math.abs(code.size() % 3), encodedByReal);
+            return false;
+        }
         if (insn instanceof LdcInsnNode) {
             emitVm2Opcode(code, opcodeSlots, Opcodes.LDC, encodedByReal);
             code.add(vm2Constant(constants, constantIndex, ((LdcInsnNode) insn).cst));
@@ -2342,7 +2438,7 @@ public final class VirtualizationPass implements Pass {
     }
 
     private Vm2Holder createVm2Holders(PassContext context, int[] meta, List<int[]> blocks,
-                                       boolean hasOpcodeMap) {
+                                       boolean hasOpcodeMap, int[] mapValues, Vm2Engine engine) {
         List<Vm2Chunk> chunkHolders = new ArrayList<Vm2Chunk>(blocks.size());
         for (int[] block : blocks) {
             chunkHolders.add(createVm2Chunk(context, block, RuntimeNames.path("X"),
@@ -2387,14 +2483,15 @@ public final class VirtualizationPass implements Pass {
 
         clinit.maxStack = 5;
         node.methods.add(clinit);
-        node.methods.add(holderEntry(name, metaField, entryName, chunkHolders, hasOpcodeMap));
+        int expectedHash = UmbraVM2.payloadHash(meta, mapValues, blocks.toArray(new int[blocks.size()][]));
+        node.methods.add(holderEntry(name, metaField, entryName, chunkHolders, hasOpcodeMap, expectedHash, engine));
         context.classes().addGenerated(node);
         context.stats().add("virtualization.holders", 1);
         return new Vm2Holder(name, entryName);
     }
 
     private MethodNode holderEntry(String owner, String metaField, String entry,
-                                   List<Vm2Chunk> chunks, boolean hasOpcodeMap) {
+                                   List<Vm2Chunk> chunks, boolean hasOpcodeMap, int expectedHash, Vm2Engine engine) {
         MethodNode method = new MethodNode(
                 Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
                 entry, VM2_LOCALS_DESC, null, null);
@@ -2417,8 +2514,9 @@ public final class VirtualizationPass implements Pass {
             code.add(new InsnNode(Opcodes.AASTORE));
         }
         code.add(new VarInsnNode(Opcodes.ALOAD, 0));
-        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, vm2Engine, vm2EntryName,
-                VM2_DESC, false));
+        AsmUtil.pushInt(code, expectedHash);
+        code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, engine.name, engine.entry,
+                VM2_HASH_DESC, false));
         code.add(new InsnNode(Opcodes.ARETURN));
         method.maxLocals = 1;
 
@@ -2603,7 +2701,7 @@ public final class VirtualizationPass implements Pass {
     }
 
     private void rewriteVm2(PassContext context, ClassNode owner, MethodNode method,
-                            int payloadId) {
+                            int payloadId, Vm2Engine engine) {
         int argumentSlots = argumentSlots(method);
         int localsSlot = Math.max(1, Math.max(method.maxLocals, argumentSlots));
         int resultSlot = localsSlot + 1;
@@ -2632,7 +2730,7 @@ public final class VirtualizationPass implements Pass {
         out.add(new VarInsnNode(Opcodes.ALOAD, localsSlot));
 
         out.add(new InvokeDynamicInsnNode(new NameGenerator(context.random(), "").random(6),
-                VM2_LOCALS_DESC, new Handle(Opcodes.H_INVOKESTATIC, vm2Engine, vm2BootstrapName,
+                VM2_LOCALS_DESC, new Handle(Opcodes.H_INVOKESTATIC, engine.name, engine.bootstrap,
                         VM2_BOOTSTRAP_DESC, false), Integer.valueOf(payloadId)));
 
         Type returns = Type.getReturnType(method.desc);
@@ -2818,15 +2916,39 @@ public final class VirtualizationPass implements Pass {
         }
     }
 
+    private static MethodNode holderAccessor(String owner, String field, String accessor, String desc) {
+        MethodNode method = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
+                accessor, "()" + desc, null, null);
+        method.instructions.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, field, desc));
+        method.instructions.add(new InsnNode(Opcodes.ARETURN));
+        method.maxStack = 1;
+        method.maxLocals = 0;
+        return method;
+    }
+
     private static final class Shield {
         final String holderName;
         final String keyField;
+        final String keyAccessor;
         final int[] keys;
 
-        Shield(String holderName, String keyField, int[] keys) {
+        Shield(String holderName, String keyField, String keyAccessor, int[] keys) {
             this.holderName = holderName;
             this.keyField = keyField;
+            this.keyAccessor = keyAccessor;
             this.keys = keys;
+        }
+    }
+
+    private static final class Vm2Engine {
+        final String name;
+        final String entry;
+        final String bootstrap;
+
+        Vm2Engine(String name, String entry, String bootstrap) {
+            this.name = name;
+            this.entry = entry;
+            this.bootstrap = bootstrap;
         }
     }
 
@@ -2835,12 +2957,19 @@ public final class VirtualizationPass implements Pass {
         final String codeField;
         final String constantField;
         final String refField;
+        final String codeAccessor;
+        final String constantAccessor;
+        final String refAccessor;
 
-        Holder(String name, String codeField, String constantField, String refField) {
+        Holder(String name, String codeField, String constantField, String refField,
+               String codeAccessor, String constantAccessor, String refAccessor) {
             this.name = name;
             this.codeField = codeField;
             this.constantField = constantField;
             this.refField = refField;
+            this.codeAccessor = codeAccessor;
+            this.constantAccessor = constantAccessor;
+            this.refAccessor = refAccessor;
         }
     }
 

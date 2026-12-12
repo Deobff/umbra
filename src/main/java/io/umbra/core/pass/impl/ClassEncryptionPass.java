@@ -42,40 +42,6 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Whole-archive encryption with a plaintext bootstrap loader.
- *
- * <p>Runs as an archive post-processor: after the engine wrote the JAR, every
- * class entry <em>and</em> every resource entry is sealed with
- * ChaCha20/AES-256-CTR + HMAC-SHA-256 and moved to a random, extension-less
- * entry name; a sealed index carries the class map and the resource map
- * (logical name, payload entry, keyed digest, plaintext size). The only
- * plaintext class files left are the injected loader and its infrastructure
- * helpers (crypto, URL handler, URL connection); the loader becomes
- * {@code Main-Class}.</p>
- *
- * <p><b>Index version 3 / sample-bound keys.</b> The archive master key is not a
- * build constant: a fresh 32-byte {@code siteSeed} is embedded in the loader and
- * the master is derived as
- * {@code HMAC-SHA256(siteSeed, "umbra.master.v3" || zipComment || LE32(entryCount))}.
- * The ZIP comment and the entry count only exist after the archive is written, so
- * the key is bound to the concrete built sample; two builds of the same input
- * produce different masters, and editing the comment or adding/removing an entry
- * makes every payload unreadable. Each payload key mixes the entry's own nonce
- * into the KDF: {@code HMAC(master, UTF8("c:"+name) || nonce)}. Index integrity
- * metadata is keyed ({@code HMAC(master, "d:c:"+name || plaintext)}) so a
- * decrypted payload cannot be verified locally without the master key.
- * {@code classEncryption.masterBinding=seed} is a documented diagnostic fallback
- * (no comment/entry-count binding); the default is {@code sample}.</p>
- *
- * <p>Runtime integrity levels are clamped to at least 2 for encrypted archives
- * (per-class keyed digest on every decrypt/define); the level-2/3 watchdog samples
- * a random slice of payloads per tick and does a full pass periodically, keeping a
- * heartbeat that the decrypt path checks so a suspended watchdog is detectable.</p>
- *
- * <p>The rewrite is atomic: a sibling temp file is moved over the original
- * archive.</p>
- */
 public final class ClassEncryptionPass implements Pass {
 
     private static final long FIXED_TIME = 315532800000L;
@@ -109,12 +75,6 @@ public final class ClassEncryptionPass implements Pass {
 
     private static final int MAX_ENTRIES = 1_000_000;
 
-    /**
-     * What the seed tier actually buys, spelled out wherever the master key ends
-     * up derived from data the archive itself carries. The old warning only said
-     * "native binding is OFF", which let a delivery read as "protected" when the
-     * master key was recoverable from the archive alone.
-     */
     private static final String SEED_TIER_CONSEQUENCE =
             "The master key is derived from the 32-byte class seed that this loader embeds "
             + "(SITE_SEED_*) together with the ZIP comment and the entry count, so anyone "
@@ -327,12 +287,6 @@ public final class ClassEncryptionPass implements Pass {
             }
         }
 
-        // Every value below must be reproducible for a given seed (ARCHITECTURE.md):
-        // the layer used to draw the class seed, the ZIP comment and the log token
-        // from an unseeded SecureRandom, so two runs with the same seed produced
-        // different archives and a pin no longer meant anything. The lengths are
-        // part of the format and must not change: 32-byte class seed, 16-byte ZIP
-        // comment, 8-character log token.
         Random random = new Random(config.seed() ^ 0x434C415353454E43L);
         byte[] siteSeed = new byte[32];
         random.nextBytes(siteSeed);
@@ -383,6 +337,10 @@ public final class ClassEncryptionPass implements Pass {
             guardReplacements.put("@@ENV@@", String.valueOf(config.optionBool("antiDebug.env", true)));
             guardReplacements.put("@@TIMING@@", String.valueOf(config.optionBool("antiDebug.timing", true)));
             guardReplacements.put("@@ACTION@@", AntiDebugPass.resolveAction(config));
+            guardReplacements.put("@@AIDETECT@@",
+                    String.valueOf(config.optionBool("antiDebug.aiTools", true)));
+            guardReplacements.put("@@DUMPDETECT@@",
+                    String.valueOf(config.optionBool("antiDebug.dumpTools", true)));
             guardReplacements.put("@@WATCHDOG@@", "");
             guardReplacements.put("@@LOGTOKEN@@", guardToken);
             guardReplacements.put("@@WATCHMS@@", String.valueOf(
@@ -466,8 +424,6 @@ public final class ClassEncryptionPass implements Pass {
         Map<String, String> replacements = new LinkedHashMap<String, String>();
         replacements.put("@@INDEX@@", indexEntry);
 
-        // Three fragments instead of one constant: the loader assembles the
-        // seed at runtime, so a constant-pool dump only yields thirds.
         String encodedSeed = (nativeBound || hostKeyed) ? "" : Cipher.base64(siteSeed);
         if (encodedSeed.isEmpty()) {
             replacements.put("@@SEED0@@", "");
@@ -488,8 +444,19 @@ public final class ClassEncryptionPass implements Pass {
         replacements.put("@@GUARD@@", runtimeGuard);
 
         replacements.put("@@NATIVEGUARD@@", nativeGuardName);
+        replacements.put("@@FLATPREFIX@@", RuntimeNames.prefix());
+        replacements.put("@@NATIVEPREFIX@@", io.umbra.core.util.NativeNames.PREFIX);
 
-        replacements.put("@@CODELIB@@", "");
+        String codeLibraryEntry = context.classes().getMeta("native.codeLibrary");
+        if (codeLibraryEntry == null) {
+            for (String name : context.classes().resources().keySet()) {
+                if (name.startsWith("umbra/native/") && name.endsWith(".dat")) {
+                    codeLibraryEntry = name;
+                    break;
+                }
+            }
+        }
+        replacements.put("@@CODELIB@@", codeLibraryEntry == null ? "" : codeLibraryEntry);
         replacements.put("@@WATCHMS@@", String.valueOf(watchdogMs));
 
         replacements.put("@@STRICTVERIFY@@",
@@ -778,6 +745,7 @@ public final class ClassEncryptionPass implements Pass {
 
         String value = config.option("integrity.action", "throw").trim().toLowerCase(Locale.ROOT);
         if ("exit".equals(value) || "throw".equals(value) || "corrupt".equals(value)
+                || "destroy".equals(value)
                 || "log".equals(value)) {
             return value;
         }
@@ -845,7 +813,6 @@ public final class ClassEncryptionPass implements Pass {
 
         private final String libraryBootstrap;
 
-        /** Build seed; nonces are derived from it instead of drawn from {@link #random}. */
         private final long seed;
 
         private String codeLibraryName = "";
@@ -892,19 +859,6 @@ public final class ClassEncryptionPass implements Pass {
             this.seed = seed;
         }
 
-        /**
-         * A nonce for one archive entry, derived from the build seed and a
-         * per-entry label.
-         *
-         * <p>Both nonces used to come from the shared {@code random} instance. That
-         * instance is a seeded {@code java.util.Random}, so this only broke when the
-         * number of draws before the seal changed - and then the same seed produced
-         * an archive with a different sealed index (SecurityHardeningTest pinned it:
-         * identical entries, identical payloads, different index bytes). Deriving
-         * the nonce from a domain label makes each entry independent of the draw
-         * order, and because the label contains the entry's logical name every entry
-         * still gets its own nonce (nonce reuse under one master key is fatal).</p>
-         */
         private byte[] entryNonce(String label) {
             byte[] material = io.umbra.core.util.BuildRoot.derive(seed, label);
             byte[] nonce = new byte[Cipher.NONCE_BYTES];
@@ -925,9 +879,12 @@ public final class ClassEncryptionPass implements Pass {
 
         @Override
         public void process(Path output, PassContext context) throws Exception {
-            boolean constantPool = context.config().optionBool("classEncryption.constantPool", true);
+            boolean nativeDefine = context.config().optionBool("classEncryption.nativeDefine", false);
+            boolean constantPool = context.config().optionBool("classEncryption.constantPool", true)
+                    && !nativeDefine;
 
             String codeLibraryEntry = context.classes().getMeta("native.codeLibrary");
+            String bridgeEntry = context.classes().getMeta("native.bridge.resource");
             Map<String, Integer> entryMethods = new LinkedHashMap<String, Integer>();
             Map<String, byte[]> entries = readEntries(output, entryMethods);
 
@@ -988,8 +945,7 @@ public final class ClassEncryptionPass implements Pass {
                 String name = entry.getKey();
                 byte[] bytes = entry.getValue();
                 if (context.classes().isOpaque(name)) {
-                    // Payload data that merely looks like a class: encrypting it would also
-                    // rename it, and the tool that reads it looks the original path up.
+
                     plans.add(PayloadPlan.plaintext(name, bytes));
                     continue;
                 }
@@ -1007,6 +963,10 @@ public final class ClassEncryptionPass implements Pass {
                     continue;
                 }
                 if (!name.endsWith(".class")) {
+                    if (bridgeEntry != null && bridgeEntry.equals(name)) {
+                        plans.add(PayloadPlan.plaintext(name, bytes));
+                        continue;
+                    }
                     if (nativeLibrary != null && nativeLibrary.equals(name)
                             && !name.endsWith(".dat")) {
 
@@ -1163,11 +1123,7 @@ public final class ClassEncryptionPass implements Pass {
                     classNames.add(plan.logical);
                     classPayloads.add(plan.entry);
 
-                    classDigests.add(gated
-                            ? UmbraCrypto.keyedDigest(digestKey, "d:c:" + plan.logical,
-                                    plan.bytes, classRoot)
-                            : UmbraCrypto.keyedDigest(digestKey, "d:c:" + plan.logical,
-                                    plan.bytes));
+                    classDigests.add(UmbraCrypto.hmacSha256(digestKey, plan.bytes));
 
                     classGateFree.add(gated ? (tickBound ? 2 : 0) : 1);
                 } else {
@@ -1434,8 +1390,7 @@ public final class ClassEncryptionPass implements Pass {
                     }
                     boolean expected = infrastructureEntries.contains(name)
                             || (moduleInfoPresent && name.endsWith("module-info.class"))
-                            // Payload data that only looks like a class stays plaintext on
-                            // purpose: its path is what the tool that reads it looks up.
+
                             || opaqueEntries.contains(name);
                     if (!expected) {
                         throw new IOException("class-encryption: unexpected plaintext class entry: " + name);
@@ -1456,12 +1411,60 @@ public final class ClassEncryptionPass implements Pass {
         }
 
         private static boolean containsPlaceholder(byte[] bytes) {
-            for (int i = 0; i + 1 < bytes.length; i++) {
-                if (bytes[i] == '@' && bytes[i + 1] == '@') {
-                    return true;
-                }
+            final boolean[] found = new boolean[1];
+            try {
+                new ClassReader(bytes).accept(new org.objectweb.asm.ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public org.objectweb.asm.FieldVisitor visitField(int access, String name,
+                                                                     String descriptor,
+                                                                     String signature, Object value) {
+                        checkString(value, found);
+                        return null;
+                    }
+
+                    @Override
+                    public org.objectweb.asm.MethodVisitor visitMethod(int access, String name,
+                                                                       String descriptor,
+                                                                       String signature,
+                                                                       String[] exceptions) {
+                        return new org.objectweb.asm.MethodVisitor(Opcodes.ASM9) {
+                            @Override
+                            public void visitLdcInsn(Object value) {
+                                checkString(value, found);
+                            }
+
+                            @Override
+                            public void visitInvokeDynamicInsn(String name, String descriptor,
+                                                               org.objectweb.asm.Handle bootstrap,
+                                                               Object... arguments) {
+                                for (Object argument : arguments) {
+                                    checkString(argument, found);
+                                }
+                            }
+
+                            @Override
+                            public org.objectweb.asm.AnnotationVisitor visitAnnotation(
+                                    String descriptor, boolean visible) {
+                                return new org.objectweb.asm.AnnotationVisitor(Opcodes.ASM9) {
+                                    @Override
+                                    public void visit(String name, Object value) {
+                                        checkString(value, found);
+                                    }
+                                };
+                            }
+                        };
+                    }
+                }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            } catch (RuntimeException unreadable) {
+                return false;
             }
-            return false;
+            return found[0];
+        }
+
+        private static void checkString(Object value, boolean[] found) {
+            if (value instanceof String && ((String) value).indexOf("@@") >= 0) {
+                found[0] = true;
+            }
         }
 
         private static byte[] readZipEntry(ZipFile zip, String name) throws IOException {

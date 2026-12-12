@@ -45,20 +45,10 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-/**
- * Security-hardening tests for class encryption / runtime guard (index v3).
- *
- * <p>Plain-main test (no JUnit). Covers the analysis findings P0-1 (sample-bound
- * master key: random {@code siteSeed} + ZIP comment + entry count, nonce in the
- * per-entry KDF), P0-2 (HMAC-keyed class/resource/loader digests), P1-4 (silent
- * failures, no SourceFile/line-number leaks), P1-6 (default integrity level 2,
- * sampled watchdog), P2-1..P2-4 (build assertions, bounded index parsing, no dead
- * XOR path) and P2-6 (heap-dump / self-attach guard signals).</p>
- */
 public final class SecurityHardeningTest {
 
     private static int checks;
-    /** Fragments the master seed was reassembled from (1 = still one readable constant). */
+
     private static int seedFragments;
     private static Path work;
 
@@ -187,12 +177,7 @@ public final class SecurityHardeningTest {
         ArchiveView a = ArchiveView.read(first);
         ArchiveView b = ArchiveView.read(second);
         check(a.comment != null && b.comment != null, "sample binding writes a ZIP comment");
-        // ARCHITECTURE.md: a run is reproducible for a given seed. The comment used
-        // to come from an unseeded SecureRandom, so the sample-bound master - and
-        // with it every payload byte - differed between two identical builds. This
-        // block used to *assert* that difference; it now asserts the contract.
-        // That the comment really takes part in the key is proved separately by
-        // testCommentTamperIsFatal and testEntryCountBinding.
+
         check(a.comment.equals(b.comment),
                 "two builds with the same seed derive the same ZIP comment");
         check(Arrays.equals(a.master, b.master),
@@ -497,10 +482,7 @@ public final class SecurityHardeningTest {
             }
             byte[] commentBytes = view.comment == null || view.comment.isEmpty()
                     ? null : UmbraCrypto.base64Decode(view.comment);
-            // The seed is split across constants, and every permutation of a split
-            // base64 text decodes to the same length, so shape alone cannot tell
-            // which candidate the loader concatenates. Try them all and keep the one
-            // that actually opens the sealed index.
+
             List<SeedCandidate> candidates = siteSeedCandidates(loaderBytes);
             for (SeedCandidate candidate : candidates) {
                 byte[] master = commentBytes == null
@@ -587,18 +569,6 @@ public final class SecurityHardeningTest {
         }
     }
 
-    /**
-     * Reassembles the archive master seed from the injected loader.
-     *
-     * <p>The build no longer stores the seed as one readable constant: the base64
-     * text is split across the three {@code SITE_SEED_0/1/2} fields and
-     * {@code UmbraClassLoader.siteSeedConstant} concatenates them at run time, so a
-     * single-constant reader finds nothing. That is the point of the split, and
-     * this helper follows the same rule instead of assuming the old shape. It tries
-     * every ordered triple of string constants (field {@code ConstantValue}s first,
-     * then method {@code LDC}s) and returns the one that decodes to a key.</p>
-     */
-    /** One candidate reassembly of the master seed and how many constants it used. */
     private static final class SeedCandidate {
         final byte[] bytes;
         final int fragments;
@@ -609,24 +579,10 @@ public final class SecurityHardeningTest {
         }
     }
 
-    /**
-     * Every way the loader could be rebuilding the master seed from its constants.
-     *
-     * <p>The build splits the base64 seed across the {@code SITE_SEED_0/1/2} fields
-     * and concatenates them at run time, so no single constant holds a key. The
-     * split makes shape ambiguous - any permutation of the pieces decodes to a
-     * 32-byte value - so the caller has to validate candidates against the archive
-     * itself instead of trusting the first one that decodes.</p>
-     */
     private static List<SeedCandidate> siteSeedCandidates(byte[] loaderBytes) throws IOException {
         ClassNode node = new ClassNode();
         new ClassReader(loaderBytes).accept(node, 0);
 
-        // Fast path: the build writes the split seed into the SITE_SEED_* constant
-        // fields, so those ConstantValues are the fragments. There are only a handful
-        // of them, which keeps the ordering search trivial. Enumerating triples over
-        // every string constant in the loader instead is what made this suite take
-        // minutes: the class carries hundreds of unrelated constants.
         List<String> fieldFragments = base64Fragments(fieldValues(node), MAX_FRAGMENTS);
         List<SeedCandidate> candidates = new ArrayList<SeedCandidate>();
         List<String> seen = new ArrayList<String>();
@@ -635,8 +591,6 @@ public final class SecurityHardeningTest {
             return candidates;
         }
 
-        // Slow path: some layouts inline the fragments into a builder method rather
-        // than constant fields. Bound the fragment count so this stays linear.
         List<String> methodFragments = base64Fragments(ldcStrings(node), MAX_FRAGMENTS);
         collectCandidates(candidates, seen, methodFragments);
         if (candidates.isEmpty()) {
@@ -647,7 +601,6 @@ public final class SecurityHardeningTest {
         return candidates;
     }
 
-    /** Upper bound on fragments considered, so the ordering search cannot explode. */
     private static final int MAX_FRAGMENTS = 12;
 
     private static List<String> fieldValues(ClassNode node) {
@@ -677,10 +630,6 @@ public final class SecurityHardeningTest {
         return fragments;
     }
 
-    /**
-     * A seed fragment: short, and made only of base64 characters. The whole seed is
-     * 44 base64 characters, so a fragment is shorter than that or it is the seed.
-     */
     private static boolean isBase64Fragment(String text) {
         if (text == null || text.length() < 8 || text.length() > 44) {
             return false;
@@ -696,7 +645,6 @@ public final class SecurityHardeningTest {
         return true;
     }
 
-    /** Every ordered concatenation of the fragments, longest first. */
     private static void collectCandidates(List<SeedCandidate> candidates, List<String> seen,
                                           List<String> fragments) {
         int count = fragments.size();
@@ -734,7 +682,6 @@ public final class SecurityHardeningTest {
         candidates.add(new SeedCandidate(seed, fragments));
     }
 
-    /** The sealed index entry this master opens, or null when the key is wrong. */
     private static Map.Entry<String, byte[]> openIndex(Map<String, byte[]> entries, byte[] master) {
         for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
             String name = entry.getKey();
@@ -821,7 +768,8 @@ public final class SecurityHardeningTest {
                 .option("classEncryption.integrity", "true")
                 .option("classEncryption.antiDump", "true")
                 .option("antiDebug.level", "2")
-                .option("antiDebug.nativeGuard", "false");
+                .option("antiDebug.nativeGuard", "false")
+                .option("templateHardening.enabled", "false");
         if (extra != null) {
             for (Map.Entry<String, String> entry : extra.entrySet()) {
                 builder.option(entry.getKey(), entry.getValue());

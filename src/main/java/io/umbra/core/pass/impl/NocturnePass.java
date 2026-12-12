@@ -27,43 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Nocturne - Umbra's independent method-body obfuscation engine.
- *
- * <p>Nocturne is deliberately <b>exclusive</b>: the engine disables the other
- * method-body rewrites (flow, flattening, exception, MBA, virtualization,
- * native, reference hiding, anti-LLM wrappers, parameter/junk mutations) when
- * {@code nocturne.enabled=true}, so it is not a layer on top of existing
- * techniques.</p>
- *
- * <p><b>Polymorphic Keyed-Argument Method Shadows.</b> For an eligible method
- * {@code M} the pass:</p>
- * <ol>
- *   <li>creates {@code N} private synthetic shadow clones {@code M$nX} whose
- *       descriptor is {@code M}'s descriptor plus a trailing {@code J key}; each
- *       clone contains a byte-for-byte deep copy of {@code M}'s body (fresh
- *       labels, copied exception table) preceded by a decode prefix that
- *       restores the original int/long arguments from their encoded form;</li>
- *   <li>replaces {@code M}'s body with a dispatcher that draws a fresh runtime
- *       key ({@code ThreadLocalRandom.current().nextLong() ^ classSecret}),
- *       derives a variant index from {@code (int)(key ^ salt)}, selects a clone
- *       through a {@code tableswitch}, pushes {@code this}/arguments with
- *       int/long arguments encoded (XOR with the key), passes the key itself,
- *       and returns the clone's result.</li>
- * </ol>
- *
- * <p>Every invocation therefore crosses a keyed argument boundary and executes
- * one of {@code N} equivalent bodies; the call graph no longer shows the real
- * body directly. Build output is seed-deterministic (only the emitted runtime
- * key is random). Only int/long parameters are encoded; float/double/reference
- * arguments cross unchanged, which keeps the verifier and the JVM happy for
- * every descriptor.</p>
- *
- * <p>Options: {@code nocturne.enabled} (default false),
- * {@code nocturne.variants} 2..4 (default 3),
- * {@code nocturne.maxInstructions} (default 4000),
- * {@code nocturne.maxMethods} per class, 0 = unlimited.</p>
- */
 public final class NocturnePass implements Pass {
 
     private static final String TARGET = "java/lang/IllegalStateException";
@@ -71,7 +34,7 @@ public final class NocturnePass implements Pass {
 
     @Override
     public String name() {
-        return "nocturne";
+        return "method-shadowing";
     }
 
     @Override
@@ -96,6 +59,8 @@ public final class NocturnePass implements Pass {
         NocturneVerifier verifier = new NocturneVerifier(context);
         int methods = 0;
         int shadowVariants = 0;
+        int decoyVariants = 0;
+        int paddingOps = 0;
         int instructions = 0;
         int skipped = 0;
         int classes = 0;
@@ -148,8 +113,11 @@ public final class NocturnePass implements Pass {
                     }
                     work.set(index, plan.dispatcher);
                     work.addAll(plan.shadows);
+                    work.addAll(plan.decoys);
                     classMethods++;
                     classVariants += plan.shadows.size();
+                    decoyVariants += plan.decoys.size();
+                    paddingOps += plan.padding;
                     classInstructions += plan.instructions;
                 } catch (RuntimeException e) {
                     skipped++;
@@ -176,11 +144,13 @@ public final class NocturnePass implements Pass {
         context.stats().add("nocturne.methods", methods);
         context.stats().add("nocturne.variants", shadowVariants);
         context.stats().add("nocturne.instructions", instructions);
+        context.stats().add("nocturne.decoys", decoyVariants);
+        context.stats().add("nocturne.padding", paddingOps);
         context.stats().add("nocturne.skipped", skipped);
         context.stats().add("nocturne.classes", classes);
         context.log().info("nocturne: shadowed %d methods with %d keyed variants (%d instructions) "
-                        + "across %d classes; %d skipped",
-                methods, shadowVariants, instructions, classes, skipped);
+                        + "(%d decoys, %d padding ops) across %d classes; %d skipped",
+                methods, shadowVariants, instructions, decoyVariants, paddingOps, classes, skipped);
     }
 
     private static boolean hasBody(MethodNode method) {
@@ -221,12 +191,29 @@ public final class NocturnePass implements Pass {
         }
         MethodNode dispatcher = dispatcher(original, owner, shadows, argumentSlots, salt,
                 variants, classSecret, encoding);
+        List<MethodNode> decoys = new ArrayList<MethodNode>();
+        int decoyCount = Math.max(0, context.config().optionInt("nocturne.decoys", 2));
+        for (int i = 0; i < decoyCount; i++) {
+            String decoyName = uniqueShadowName("k" + original.name, usedNames, context);
+            MethodNode decoy = shadow(context, original, decoyName, shadowDescriptor,
+                    argumentSlots, encoding);
+            InsnList decoyPad = new InsnList();
+            decoyPad.add(new LdcInsnNode("d" + Integer.toHexString(context.random().nextInt())));
+            decoyPad.add(new InsnNode(Opcodes.POP));
+            decoy.instructions.insert(decoyPad);
+            decoys.add(decoy);
+        }
         ShadowPlan plan = new ShadowPlan();
         plan.dispatcher = dispatcher;
         plan.shadows = shadows;
+        plan.decoys = decoys;
+        plan.padding = Math.max(0, context.config().optionInt("nocturne.padding", 2));
         int count = dispatcher.instructions.size();
         for (MethodNode shadow : shadows) {
             count += shadow.instructions.size();
+        }
+        for (MethodNode decoy : decoys) {
+            count += decoy.instructions.size();
         }
         plan.instructions = count;
         return plan;
@@ -424,6 +411,16 @@ public final class NocturnePass implements Pass {
             }
         }
         shadow.instructions.insert(decode);
+        int padding = Math.max(0, context.config().optionInt("nocturne.padding", 2));
+        if (padding > 0) {
+            InsnList pad = new InsnList();
+            for (int i = 0; i < padding; i++) {
+                pad.add(new LdcInsnNode("p" + Integer.toHexString(context.random().nextInt())));
+                pad.add(new InsnNode(Opcodes.POP));
+            }
+            shadow.instructions.insert(pad);
+            shadow.maxStack = Math.max(shadow.maxStack, 1);
+        }
         int baseLocals = Math.max(Math.max(0, original.maxLocals) + delta, keySlot + 2);
         shadow.maxLocals = Math.max(baseLocals, nextFreeLocal(shadow));
         shadow.maxStack = Math.max(original.maxStack, 6);
@@ -455,6 +452,14 @@ public final class NocturnePass implements Pass {
         out.add(new VarInsnNode(Opcodes.LSTORE, keyLocal));
         out.add(new VarInsnNode(Opcodes.LLOAD, keyLocal));
         out.add(new LdcInsnNode(Long.valueOf(salt)));
+        out.add(new InsnNode(Opcodes.LXOR));
+        out.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/System",
+                "nanoTime", "()J", false));
+        out.add(new InsnNode(Opcodes.LXOR));
+        out.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/Thread",
+                "currentThread", "()Ljava/lang/Thread;", false));
+        out.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Thread",
+                "getId", "()J", false));
         out.add(new InsnNode(Opcodes.LXOR));
         out.add(new InsnNode(Opcodes.L2I));
         AsmUtil.pushInt(out, Integer.MAX_VALUE);
@@ -518,7 +523,7 @@ public final class NocturnePass implements Pass {
         out.add(new InsnNode(Opcodes.ATHROW));
 
         dispatcher.maxLocals = Math.max(argumentSlots, keyLocal + 2);
-        dispatcher.maxStack = Math.max(6, argumentSlots + 4);
+        dispatcher.maxStack = Math.max(8, argumentSlots + 6);
         return dispatcher;
     }
 
@@ -644,6 +649,8 @@ public final class NocturnePass implements Pass {
     private static final class ShadowPlan {
         MethodNode dispatcher;
         List<MethodNode> shadows;
+        List<MethodNode> decoys;
+        int padding;
         int instructions;
     }
 }

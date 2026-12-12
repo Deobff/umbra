@@ -34,39 +34,8 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Statement-level edits of a {@code <clinit>} body.
- *
- * <p>Two edits are supported, both deliberately paranoid because a class
- * initialiser runs exactly once and a wrong reorder is invisible until some
- * unrelated class reads a static field:</p>
- *
- * <ul>
- *   <li><b>reorder</b> permutes maximal runs of consecutive <em>independent</em>
- *       statements. A statement is independent only when the operand stack is
- *       empty before its first instruction (so it cannot consume or produce a
- *       value across the boundary), it writes no field and no local, it branches
- *       nowhere, it stays outside every exception range, and the only calls it
- *       makes are pure constant constructors ({@code String.<init>},
- *       {@code Integer.valueOf}, ...). Under those rules any permutation of a run
- *       is unobservable: the statements are side-effect free and their operands
- *       all come from the bytecode itself.</li>
- *   <li><b>hoist</b> turns {@code push constant; PUTSTATIC C.f} into a
- *       {@code ConstantValue} attribute on {@code f}, which the VM applies during
- *       preparation, so the pair leaves the initialiser entirely. It only fires
- *       when the field is declared in the same class, is static, has no
- *       {@code ConstantValue} yet, is written exactly once in the whole
- *       initialiser and is never read before that write by the same initialiser.
- *       Anything else keeps its {@code PUTSTATIC}.</li>
- * </ul>
- *
- * <p>Both edits work on a {@link MethodNode} that the caller obtained through
- * {@code MethodGate.copy}, with a frame array computed on the original method
- * body: the copy is node-for-node identical in order, so positions line up.</p>
- */
 public final class ClinitEditor {
 
-    /** Marker placed between a field name and its descriptor in the pending map. */
     private static final String KEY_SEPARATOR = Character.toString((char) 0);
 
     private static final Set<String> PURE_OWNERS = Collections.newSetFromMap(
@@ -87,7 +56,6 @@ public final class ClinitEditor {
         PURE_OWNERS.add("java/math/BigDecimal");
     }
 
-    /** One statement of the initialiser: a node range plus its verdict. */
     public static final class Statement {
         public final int start;
         public final int end;
@@ -118,11 +86,6 @@ public final class ClinitEditor {
         }
     }
 
-    /**
-     * Cuts the body into statements. A new statement starts at the first
-     * instruction, at every instruction whose incoming frame has an empty
-     * operand stack, and at every exception-table boundary label.
-     */
     public static List<Statement> statements(MethodNode method, Frame<BasicValue>[] frames) {
         AbstractInsnNode[] insns = method.instructions.toArray();
         List<Statement> out = new ArrayList<Statement>();
@@ -170,15 +133,6 @@ public final class ClinitEditor {
         return out;
     }
 
-    /**
-     * Decides, per statement, whether it may be moved, and its ordering rank.
-     *
-     * @param strictIndependence {@code true} rejects every statement that writes a
-     *                           field; {@code false} allows field writes and defers
-     *                           the proof to {@link #runSafe}, which requires the
-     *                           write sets of a run to be disjoint and no statement
-     *                           to read a field another one writes
-     */
     public static void classify(MethodNode method, List<Statement> statements,
                                 Frame<BasicValue>[] frames, Map<String, Integer> ranks,
                                 long seed, boolean strictIndependence) {
@@ -293,13 +247,6 @@ public final class ClinitEditor {
         }
     }
 
-    /**
-     * The proof that a permutation of {@code run} is unobservable: no two
-     * statements write the same field, and no statement reads a field that
-     * another statement in the run writes. Combined with empty operand stacks at
-     * every boundary and the absence of calls with side effects, every statement
-     * in the run becomes a pure function of state that none of the others touch.
-     */
     private static boolean runSafe(List<Statement> run) {
         for (int i = 0; i < run.size(); i++) {
             Statement left = run.get(i);
@@ -393,10 +340,6 @@ public final class ClinitEditor {
         return PURE_OWNERS.contains(call.owner);
     }
 
-    /**
-     * Reorders every maximal run of independent statements by initialisation
-     * rank (dependencies first) and returns how many statements were moved.
-     */
     public static int reorder(MethodNode method, List<Statement> statements) {
         AbstractInsnNode[] insns = method.instructions.toArray();
         int moved = 0;
@@ -473,15 +416,6 @@ public final class ClinitEditor {
         return moved;
     }
 
-    /**
-     * Hoists constant static initialisers into {@code ConstantValue} attributes.
-     *
-     * @param pending receives {@code name + KEY_SEPARATOR + desc -> constant value};
-     *                the caller applies it to the fields only after the edited
-     *                initialiser verified, so a rejected body leaves the class
-     *                untouched
-     * @return the number of hoisted fields
-     */
     public static int hoist(ClassNode node, MethodNode method, Frame<BasicValue>[] frames,
                             Map<String, Object> pending) {
         AbstractInsnNode[] insns = method.instructions.toArray();
@@ -567,8 +501,7 @@ public final class ClinitEditor {
             if (frames[push].getStackSize() != 0) {
                 continue;
             }
-            // Frame#getStackSize counts values, not slots: a long or a double is
-            // one value, so the constant is the only thing on the stack either way.
+
             if (frames[put].getStackSize() != 1) {
                 continue;
             }
@@ -654,7 +587,6 @@ public final class ClinitEditor {
         return null;
     }
 
-    /** Applies the hoisted values to the class fields. */
     public static int applyConstants(ClassNode node, Map<String, Object> pending) {
         int applied = 0;
         for (int i = 0; i < node.fields.size(); i++) {

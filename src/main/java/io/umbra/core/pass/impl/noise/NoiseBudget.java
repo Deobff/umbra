@@ -1,15 +1,5 @@
 package io.umbra.core.pass.impl.noise;
 
-/**
- * Byte budget shared by one decompiler-noise run.
- *
- * <p>Noise is bounded twice: a per-class limit keeps a single class from
- * ballooning and a global limit keeps the whole protected archive within a
- * predictable growth. Both are counted in attribute payload bytes (plus a small
- * per-attribute header estimate), which is what dominates the file size
- * increase. Once the global budget is exhausted the remaining classes are left
- * untouched, deterministically, so output stays reproducible for a seed.</p>
- */
 public final class NoiseBudget {
 
     private final int perClassLimit;

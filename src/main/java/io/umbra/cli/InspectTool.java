@@ -26,14 +26,6 @@ import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Read-only compatibility inspection of an input archive.
- *
- * <p>The inspector never loads or transforms classes. It detects the archive
- * layout (flat, Spring Boot fat JAR, WAR, multi-release, modular), counts what
- * the protection pipeline will see, and reports compatibility risks before a
- * run. The same report is embedded in {@code --compat-report} output.</p>
- */
 public final class InspectTool {
 
     public static final String LAYOUT_FLAT = "flat";
@@ -564,7 +556,6 @@ public final class InspectTool {
         field(sb, "input", inspection.input == null ? null : inspection.input.toString(), true);
         field(sb, "output", result.output() == null ? null : result.output().toString(), true);
         field(sb, "layout", inspection.layout, true);
-        field(sb, "dryRun", String.valueOf(result.dryRun()), true);
         field(sb, "classes", String.valueOf(result.classes()), true);
         field(sb, "resources", String.valueOf(result.resources()), true);
         field(sb, "millis", String.valueOf(result.millis()), true);

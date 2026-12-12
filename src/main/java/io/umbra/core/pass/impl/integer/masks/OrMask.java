@@ -6,13 +6,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * {@code num | value}.
- *
- * <p>Port of {@code polymorph/semi/impl/OrMask.java}: OR only sets bits, so
- * {@code applyInverse} is missing on purpose. {@code insns()} is
- * {@code push(value); IOR}.</p>
- */
 public final class OrMask extends IntMask<OrMask> {
     @Override
     public int apply(int num) {

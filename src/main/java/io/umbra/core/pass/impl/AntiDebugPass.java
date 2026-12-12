@@ -12,32 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Configurable anti-debug / anti-instrumentation guard.
- *
- * <p>Injects the unified {@code UmbraRuntimeGuard} template and calls
- * {@code check()} at the start of every program entry point:</p>
- *
- * <ul>
- *   <li>{@code antiDebug.level} 0-3 (0 = off; 1 = JVM input arguments + agent
- *       args; 2 = + attach/JDWP/env/platform/timing detection; 3 = + randomized
- *       background watchdog).</li>
- *   <li>{@code antiDebug.thread}/{@code .jvmti}/{@code .attach}/{@code .env}/
- *       {@code .timing} sub-switches.</li>
- *   <li>{@code antiDebug.action} = {@code throw|exit|corrupt|log}.</li>
- *   <li>{@code antiDebug.watchdogMs} = randomized watchdog base interval.</li>
- * </ul>
- *
- * <p>The typed legacy switch {@code protection.antiDebug: true} keeps working
- * and maps to level 2. The guard is shared with the integrity pass and the
- * encrypted-archive loader through
- * {@link GuardSupport#ensureRuntimeGuard(io.umbra.core.model.ClassPool, long, Map)},
- * so all layers consult one injected detector. Without debugger evidence the
- * guard is silent, so a normal {@code java -jar} launch is unaffected (verified
- * on JDK 8/21/26; a clean HotSpot JVM has an "Attach Listener" daemon thread, so
- * that name alone is deliberately not a signal - only JDWP threads/properties,
- * attach-pid artifacts and a real JDWP handshake count).</p>
- */
 public final class AntiDebugPass implements Pass {
 
     @Override
@@ -91,6 +65,8 @@ public final class AntiDebugPass implements Pass {
         replacements.put("@@WATCHDOG@@", watchdog);
         replacements.put("@@WATCHMS@@", String.valueOf(watchdogMs));
         replacements.put("@@LOGTOKEN@@", logToken(config));
+        replacements.put("@@AIDETECT@@", String.valueOf(config.optionBool("antiDebug.aiTools", true)));
+        replacements.put("@@DUMPDETECT@@", String.valueOf(config.optionBool("antiDebug.dumpTools", true)));
 
         byte[] gateSecret = context.secret(NativeGuardPass.GATE_SECRET);
         replacements.put("@@GATESECRET@@", gateSecret == null ? ""
@@ -141,7 +117,7 @@ public final class AntiDebugPass implements Pass {
     static String resolveAction(UmbraConfig config) {
         String value = config.option("antiDebug.action", "throw").trim().toLowerCase(java.util.Locale.ROOT);
         if ("exit".equals(value) || "throw".equals(value) || "corrupt".equals(value)
-                || "log".equals(value)) {
+                || "destroy".equals(value) || "log".equals(value)) {
             return value;
         }
         return "throw";

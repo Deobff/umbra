@@ -21,18 +21,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-/**
- * V27: anchors the loader's bytes in the native bridge.
- *
- * <p>The Java-side self checks live in the class they protect, so a patched
- * loader can simply delete them. This pass runs after every other pass and
- * after the archive exists: it hashes the <em>final</em> loader class and pins
- * that digest inside the compiled bridge, where the loader cannot reach it.
- * The bridge then answers {@code verifyLoader(byte[])} in constant time.</p>
- *
- * <p>Seed builds have no bridge; they log a warning because they cannot detect
- * a patched loader.</p>
- */
 public final class NativeLoaderDigestPass implements Pass {
 
     private static final byte[] MAGIC_LOADER = {'U', 'M', 'B', 'R', 'A', 'D', 'G', '1'};
@@ -249,10 +237,8 @@ public final class NativeLoaderDigestPass implements Pass {
 
     private static String zipComment;
 
-    /** Entry timestamp per name, so the rewrite keeps them (fixed with --fixed-time). */
     private static Map<String, Long> zipTimes = new LinkedHashMap<String, Long>();
 
-    /** 1980-01-01, the timestamp every deterministic Umbra writer uses. */
     private static final long FIXED_TIME = 315532800000L;
 
     private static void write(Path archive, Map<String, byte[]> entries) throws IOException {
@@ -269,8 +255,7 @@ public final class NativeLoaderDigestPass implements Pass {
             for (String entryName : order) {
                 ZipEntry entry = new ZipEntry(entryName);
                 Long time = zipTimes.get(entryName);
-                // Keep the timestamp the writer produced: without this every rewrite
-                // stamped "now" on all entries and --fixed-time was a lie.
+
                 entry.setTime(time == null ? FIXED_TIME : time.longValue());
                 zip.putNextEntry(entry);
                 zip.write(entries.get(entryName));

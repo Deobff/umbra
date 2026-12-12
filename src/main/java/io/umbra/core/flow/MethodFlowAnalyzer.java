@@ -25,36 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Control-flow model of a single method: basic blocks, dominator tree, natural
- * loops and local-variable liveness.
- *
- * <p>The shape follows the flow analyser used by commercial obfuscators: the
- * instruction list is cut into basic blocks at every branch target, switch
- * label, post-branch instruction, return/throw follower and every exception
- * table boundary, so a handler entry and a protected range start are block
- * leaders of their own. Edges are the fall-through edge, the explicit branch
- * edges, the switch edges and one edge from every block covered by a try range
- * to that range's handler.</p>
- *
- * <p>Dominators use the Cooper-Harvey-Kennedy iterative formulation: blocks are
- * numbered in reverse postorder, the immediate dominator of a block is the
- * meet (over the dominator tree) of its already-numbered predecessors, and the
- * whole pass is repeated until the numbering stops changing. That converges in
- * a handful of sweeps on reducible code and does not need a Lengauer-Tarjan
- * union-find.</p>
- *
- * <p>Natural loops are recovered from the back edges of the dominator tree: an
- * edge {@code latch -> header} whose target dominates its source closes a loop,
- * and the loop body is the header plus every block that reaches a latch
- * without leaving the loop through the header. Liveness is the usual backward
- * data-flow problem over block-level use/def sets, so a caller can pick an
- * insertion point where as few locals as possible are live.</p>
- *
- * <p>Everything is read-only with respect to the {@link MethodNode}: the
- * analyser stores instruction references, never indices, so an anchor picked
- * here stays valid when instructions are inserted elsewhere in the list.</p>
- */
 public final class MethodFlowAnalyzer {
 
     private static final Comparator<Block> BLOCK_RANK = new Comparator<Block>() {

@@ -3,17 +3,6 @@ package io.umbra.core.minecraft;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Parses Fabric/Quilt mod JSON manifests and the legacy Forge
- * {@code mcmod.info} file.
- *
- * <p>Entry points are collected for every environment (main/client/server and
- * custom groups). A declared entry point is kept either as a class or as a
- * {@code owner#method} rule; mixin configurations and access wideners are
- * registered for later parsing. Malformed JSON only produces a warning and
- * still marks the container type from the file name so the feature downgrade
- * is applied.</p>
- */
 final class ModMetadataDetector {
 
     private ModMetadataDetector() {

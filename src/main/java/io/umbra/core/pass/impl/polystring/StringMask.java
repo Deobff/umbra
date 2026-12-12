@@ -10,64 +10,32 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.Random;
 
-/**
- * One reversible per-character transform of the polymorphic string loop.
- *
- * <p>Ported from aidsfuscator's {@code polymorph.full.integer} mask family
- * ({@code XorIntMask}, {@code LoopXorIntMask}, {@code LoopBasedXorIntMask},
- * {@code VarXorIntMask}) and its loop carriers
- * ({@code polymorph.full.strings.ForLoopStringMask} /
- * {@code DoWhileLoopStringMask}).</p>
- *
- * <p>Every mask is applied to the {@code char} value loaded from the payload
- * array while the loop index is live, so the transform is position dependent.
- * {@link #applyInverse} is the exact inverse of {@link #apply}: the build encrypts
- * with the inverse in reverse mask order and the runtime replays the masks in
- * forward order, which is the same contract the source uses.</p>
- */
 public abstract class StringMask {
 
     public abstract String label();
 
-    /** Build-time forward transform. */
     public abstract int apply(int value, int index, int key);
 
-    /** Build-time inverse of {@link #apply}. */
     public abstract int applyInverse(int value, int index, int key);
 
-    /**
-     * Emits the runtime transform for an {@code int} already on the operand stack.
-     *
-     * @param indexSlot local slot holding the loop index ({@code >= 0})
-     * @param keySlot   local slot holding the site key
-     */
     public abstract void emit(InsnList out, int indexSlot, int keySlot);
 
-    /** A constant XOR, the {@code XorIntMask} equivalent. */
     public static StringMask constXor(int value) {
         return new ConstXor(value);
     }
 
-    /** XOR with the loop index, the {@code LoopXorIntMask} equivalent. */
     public static StringMask indexXor() {
         return new IndexXor();
     }
 
-    /** XOR with a key carried in a local, the {@code VarXorIntMask} equivalent. */
     public static StringMask keyXor() {
         return new KeyXor();
     }
 
-    /** XOR with {@code keys[index % keys.length]}, the {@code LoopBasedXorIntMask} equivalent. */
     public static StringMask positionXor(int[] keys) {
         return new PositionXor(keys);
     }
 
-    /**
-     * Draws one mask the way the source's {@code ForLoopStringMask} does: a
-     * constant XOR in the {@code char} range, a position table XOR with 4..32
-     * entries in {@code 0..255}, or the loop index itself.
-     */
     public static StringMask random(Random random, boolean allowTables) {
         int pick = random.nextInt(allowTables ? 3 : 2);
         if (pick == 0) {
@@ -84,7 +52,6 @@ public abstract class StringMask {
         return new PositionXor(keys);
     }
 
-    /** {@code value ^ constant}. */
     private static final class ConstXor extends StringMask {
         private final int value;
 
@@ -114,7 +81,6 @@ public abstract class StringMask {
         }
     }
 
-    /** {@code value ^ index}. */
     private static final class IndexXor extends StringMask {
         @Override
         public String label() {
@@ -138,7 +104,6 @@ public abstract class StringMask {
         }
     }
 
-    /** {@code value ^ keySlot}. */
     private static final class KeyXor extends StringMask {
         @Override
         public String label() {
@@ -162,11 +127,6 @@ public abstract class StringMask {
         }
     }
 
-    /**
-     * {@code value ^ keys[index % keys.length]} rendered as a {@code tableswitch},
-     * exactly the shape {@code LoopBasedXorIntMask} emits: the position is reduced,
-     * switched on, and the selected key is XORed.
-     */
     private static final class PositionXor extends StringMask {
         private final int[] keys;
 

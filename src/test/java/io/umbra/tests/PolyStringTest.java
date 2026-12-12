@@ -32,14 +32,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Self test for {@link PolyStringPass}.
- *
- * <p>Builds classes whose methods return string constants, runs the pass, loads
- * the result on the real JVM and compares every returned value with the original.
- * The carriers are exercised in both loop shapes and every codec, and the class
- * file of a transformed class is scanned to prove the plaintext is gone.</p>
- */
 public final class PolyStringTest {
 
     private static int checks;

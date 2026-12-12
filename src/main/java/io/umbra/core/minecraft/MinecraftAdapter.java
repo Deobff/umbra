@@ -7,29 +7,6 @@ import io.umbra.core.util.Log;
 
 import java.util.Map;
 
-/**
- * Detects mod-container metadata (Minecraft Fabric/Forge/NeoForge/Quilt, mixin
- * configs, access wideners/transformers) and derives a {@link MinecraftProfile}.
- *
- * <p>The detector is read-only with respect to the class pool: it inspects
- * resources and annotations, then returns keep rules and body exemptions that
- * the engine installs before the pass pipeline runs. It never throws on a
- * malformed metadata file: a broken {@code fabric.mod.json} or {@code mods.toml}
- * only produces a warning and whatever keeps could still be derived.</p>
- *
- * <p>Detection sources, in processing order:</p>
- * <ol>
- *   <li>resources: {@code fabric.mod.json}, {@code quilt.mod.json},
- *       {@code META-INF/mods.toml}, {@code META-INF/neoforge.mods.toml},
- *       {@code mcmod.info}, {@code META-INF/MANIFEST.MF},
- *       {@code *.accesswidener}, {@code META-INF/accesstransformer.cfg};</li>
- *   <li>every JSON resource that looks like a mixin configuration;</li>
- *   <li>class-level loader/Mixin annotations and coremod interfaces;</li>
- *   <li>mixin configurations referenced from metadata;</li>
- *   <li>the {@link MixinAnalyzer} annotation analysis (merged), including the
- *       Mixin refmaps it resolves member references through.</li>
- * </ol>
- */
 public final class MinecraftAdapter {
 
     private MinecraftAdapter() {

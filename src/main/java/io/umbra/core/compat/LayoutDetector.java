@@ -12,15 +12,6 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * Detects the archive layout without transforming anything.
- *
- * <p>Detection is intentionally conservative: a Spring Boot or WAR layout is
- * only claimed when the corresponding container prefixes are present (the
- * manifest {@code Main-Class} alone is not enough). The {@code layout.enabled},
- * {@code layout.springBoot} and {@code layout.war} options disable detection,
- * which restores the legacy flat handling as an escape hatch.</p>
- */
 public final class LayoutDetector {
 
     private LayoutDetector() {

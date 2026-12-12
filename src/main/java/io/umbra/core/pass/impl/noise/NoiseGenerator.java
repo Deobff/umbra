@@ -2,16 +2,6 @@ package io.umbra.core.pass.impl.noise;
 
 import java.util.Random;
 
-/**
- * Seed-deterministic generator for metadata noise.
- *
- * <p>Everything is derived from the pass' shared {@link Random} so a run with
- * the same seed produces byte-identical output. The helpers intentionally
- * produce values that are legal in a class file but confusing to humans and
- * tools: implausible attribute names, invisible-character identifiers,
- * truncated SMAP blobs and generic signatures that reference classes and type
- * variables which do not exist.</p>
- */
 public final class NoiseGenerator {
 
     private static final String ALPHABET =

@@ -16,7 +16,6 @@ import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 
-/** Adds harmless synthetic fields and methods to increase decompiler noise. */
 public final class JunkMemberPass implements Pass {
 
     private static final String[] FIELD_DESCRIPTORS = {
@@ -66,13 +65,13 @@ public final class JunkMemberPass implements Pass {
             }
             int methodCount = context.config().junk().methods();
             for (int i = 0; i < methodCount; i++) {
-                String name = unique(names, "z$m");
+                String name = unique(names, "u$m");
                 node.methods.add(junkMethod(name, random));
                 methods++;
             }
             int fieldCount = context.config().junk().fields();
             for (int i = 0; i < fieldCount; i++) {
-                String name = unique(names, "z$p");
+                String name = unique(names, "u$p");
                 String desc = FIELD_DESCRIPTORS[random.nextInt(FIELD_DESCRIPTORS.length)];
                 node.fields.add(new FieldNode(
                         Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,

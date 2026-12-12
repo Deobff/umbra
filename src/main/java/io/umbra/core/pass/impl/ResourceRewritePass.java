@@ -11,10 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Rewrites class names embedded in manifests, service descriptors and common
- * framework configuration files after renaming.
- */
 public final class ResourceRewritePass implements Pass {
 
     private static final String SERVICES = "META-INF/services/";
@@ -212,8 +208,7 @@ public final class ResourceRewritePass implements Pass {
         }
         String text = new String(bytes, StandardCharsets.UTF_8);
         String rewritten = text;
-        // Longest first: a short inner class name must never eat the prefix of a
-        // longer one.
+
         List<Map.Entry<String, String>> ordered = new ArrayList<Map.Entry<String, String>>(
                 classMap.entrySet());
         java.util.Collections.sort(ordered, new java.util.Comparator<Map.Entry<String, String>>() {
@@ -228,16 +223,14 @@ public final class ResourceRewritePass implements Pass {
             if (internal.isEmpty() || internal.equals(mappedInternal)) {
                 continue;
             }
-            // Descriptor form La/b/C; comes first because the leading L would
-            // otherwise block a token-boundary match on the internal name.
+
             String descriptor = 'L' + internal + ';';
             if (rewritten.contains(descriptor)) {
                 rewritten = rewritten.replace(descriptor, "L" + mappedInternal + ";");
             }
-            // Slashed internal form (a/b/C), used by mixin configs and access
-            // wideners.
+
             rewritten = replaceToken(rewritten, internal, mappedInternal);
-            // Dotted form (a.b.C), used by Json manifests and service files.
+
             rewritten = replaceToken(rewritten, internal.replace('/', '.'),
                     mappedInternal.replace('/', '.'));
         }

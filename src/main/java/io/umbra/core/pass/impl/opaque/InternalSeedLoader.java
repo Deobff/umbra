@@ -4,13 +4,6 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
 
-/**
- * Donor {@code InternalSeedLoaderRenderer}: the same XOR, inlined.
- *
- * <p>No helper is generated, so the constant half of the mask is the only
- * build-time value at the site; it is still routed through the per-class
- * runtime table so it does not show up as a literal.</p>
- */
 public final class InternalSeedLoader implements SeedLoader {
 
     @Override

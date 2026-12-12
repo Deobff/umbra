@@ -5,15 +5,6 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Parses modern Forge and NeoForge {@code mods.toml} metadata.
- *
- * <p>Collects {@code modId}s from {@code [[mods]]} tables, declared mixin
- * configurations from {@code [[mixins]]} (and root {@code mixins}/
- * {@code mixinConfigs} arrays) and access-transformer files. When the TOML is
- * malformed the detector falls back to a line-based extraction so at least the
- * mod ids, mixin configs and the loader downgrade survive.</p>
- */
 final class ForgeMetadataDetector {
 
     private static final Pattern MOD_ID = Pattern.compile(

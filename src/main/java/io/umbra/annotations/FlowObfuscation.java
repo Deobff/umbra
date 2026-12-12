@@ -6,12 +6,6 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/**
- * Controls control-flow obfuscation for a class or method.
- *
- * <p>{@code enabled = false} opts the annotated element out; {@code level}
- * selects the strength for the annotated element.</p>
- */
 @Documented
 @Retention(RetentionPolicy.CLASS)
 @Target({ElementType.TYPE, ElementType.METHOD})

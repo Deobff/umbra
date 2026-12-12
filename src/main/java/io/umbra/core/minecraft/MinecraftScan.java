@@ -9,15 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Mutable accumulator for one mod-container detection run.
- *
- * <p>Keeps insertion order so the resulting profile is deterministic for a
- * given archive, deduplicates every rule category and resolves the container
- * loader list from a canonical priority (fabric, quilt, forge, neoforge,
- * mixin). Detectors only add facts; {@link #toProfile()} materialises the
- * immutable {@link MinecraftProfile}.</p>
- */
 final class MinecraftScan {
 
     private static final int MAX_EVIDENCE = 64;

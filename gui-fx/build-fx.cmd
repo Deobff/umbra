@@ -1,7 +1,4 @@
 @echo off
-rem Compiles the JavaFX front-end. JavaFX 8 ships inside the JDK, so a JDK 8
-rem build that includes javafx (jre/lib/ext/jfxrt.jar) is required.
-rem Set JFX_JAVA_HOME to point at one explicitly.
 setlocal
 cd /d "%~dp0"
 
@@ -33,8 +30,6 @@ if not exist "..\dist\umbra.jar" (
 
 if exist classes rmdir /s /q classes
 mkdir classes
-rem The shell is split into small units; list them explicitly because javac does
-rem not expand wildcards on Windows.
 "%JFX_JAVA_HOME%\bin\javac.exe" -encoding UTF-8 -source 1.8 -target 1.8 -nowarn ^
   -cp "..\dist\umbra.jar" -d classes ^
   src\io\umbra\guifx\FxGui.java ^

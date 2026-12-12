@@ -10,12 +10,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Loads {@link UmbraConfig} from a YAML file.
- *
- * <p>Relative {@code input}, {@code output} and {@code libraries} paths are
- * resolved against the directory containing the configuration file.</p>
- */
 public final class ConfigLoader {
 
     private ConfigLoader() {
@@ -72,9 +66,7 @@ public final class ConfigLoader {
         b.keep(keep);
         b.softKeep(stringList(map, "softKeep"));
 
-        b.seed(longValue(map, "seed", 0x5A17L));
         b.preserveTimestamps(bool(map, "preserveTimestamps", true));
-        b.dryRun(bool(map, "dryRun", false));
         b.preset(str(map, "preset", ""));
         b.keepPublicApi(bool(map, "keepPublicApi", false));
         b.softKeepPublicApi(bool(map, "softKeepPublicApi", false));
@@ -184,14 +176,6 @@ public final class ConfigLoader {
         b.parameterObfuscation(new UmbraConfig.ParameterOptions(
                 bool(parameters, "enabled", false)));
 
-        Map<String, Object> license = normalize(asMap(map.get("license")));
-        b.license(new UmbraConfig.LicenseOptions(
-                bool(license, "enabled", !str(license, "file", "").isEmpty()),
-                str(license, "file", ""),
-                str(license, "publicKey", ""),
-                bool(license, "require", false),
-                stringList(license, "features"),
-                str(license, "server", "")));
 
         Map<String, Object> resources = normalize(asMap(map.get("resources")));
         b.resources(new UmbraConfig.ResourceOptions(
@@ -234,17 +218,6 @@ public final class ConfigLoader {
                 intValue(antiLlm, "wrapperLayers", 1),
                 intValue(antiLlm, "maxWrappedMethodsPerClass", 12),
                 bool(antiLlm, "shieldVirtualization", true)));
-
-        Map<String, Object> authGate = normalize(asMap(map.get("authGate")));
-        b.authGate(new UmbraConfig.AuthGateOptions(
-                bool(authGate, "enabled", false),
-                str(authGate, "server", ""),
-                str(authGate, "software", ""),
-                str(authGate, "title", "Software Authorization"),
-                bool(authGate, "register", bool(authGate, "allowRegister", true)),
-                str(authGate, "cacheFile", str(authGate, "cache", "")),
-                intValue(authGate, "timeoutMs", 5000),
-                stringList(authGate, "entryPoints")));
 
         Map<String, Object> protection = normalize(asMap(map.get("protection")));
         b.antiDebug(bool(protection, "antiDebug", bool(map, "antiDebug", false)));
@@ -342,21 +315,6 @@ public final class ConfigLoader {
         }
         try {
             return Integer.parseInt(String.valueOf(value));
-        } catch (NumberFormatException e) {
-            return def;
-        }
-    }
-
-    private static long longValue(Map<String, Object> map, String key, long def) {
-        Object value = map.get(key);
-        if (value == null) {
-            return def;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).longValue();
-        }
-        try {
-            return Long.parseLong(String.valueOf(value));
         } catch (NumberFormatException e) {
             return def;
         }

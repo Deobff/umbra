@@ -14,24 +14,6 @@ import org.objectweb.asm.tree.VarInsnNode;
 
 import java.util.ArrayList;
 
-/**
- * Donor {@code ExceptionRenderer}, reduced to the block that needs it: the guard
- * lives inside its own try range and the handler (which only the tampered path
- * can enter) is the dead block.
- *
- * <p>Both endings of the range route to the real body - the compare falls through
- * to the range end, and the throw is caught by the handler we just registered -
- * so no path can escape into a caller even if the state were wrong. The handler
- * frame the verifier computes is exactly the one the dead block's {@code POP}
- * expects.</p>
- *
- * <p>The handler itself is written at the end of the method ({@code deferred})
- * because ASM's frame computation cannot order a handler that sits between its
- * own protected range and the code that follows it; the same layout is what
- * {@code ExceptionObfuscationPass} uses. The dead block behind the handler always
- * jumps back to the body instead of throwing: an exception raised there would be
- * outside this range and would reach the caller.</p>
- */
 public final class ExceptionGuard implements PredicateRenderer {
 
     @Override

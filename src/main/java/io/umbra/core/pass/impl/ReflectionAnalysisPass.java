@@ -23,29 +23,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Reflection analysis with constant propagation.
- *
- * <p>Scans every method for reflection call sites and recovers the class and
- * member names reachable from it. Unlike a bare "string literal next to a
- * reflective call" heuristic this pass tracks values through the method:</p>
- *
- * <ul>
- *   <li>local variables: LDC -&gt; ASTORE n is remembered and resolved on the
- *       matching ALOAD n (flow-insensitive per slot);</li>
- *   <li>string building: StringBuilder/StringBuffer append/toString chains and
- *       String.concat are folded into one value;</li>
- *   <li>class handles: Class.forName(...) / loadClass(...) results are
- *       remembered as a class context so a following getDeclaredMethod("m")
- *       is attributed to that exact owner instead of a global **#m rule;</li>
- *   <li>lookup chains: the class context survives an ASTORE/ALOAD pair and
- *       expires after a bounded number of instructions.</li>
- * </ul>
- *
- * <p>The pass is deliberately conservative: a false positive only reduces
- * obfuscation, never correctness. A false negative is reported as a warning.
- * Every method is guarded independently.</p>
- */
 public final class ReflectionAnalysisPass implements Pass {
 
     private static final int WINDOW = 64;
@@ -86,9 +63,7 @@ public final class ReflectionAnalysisPass implements Pass {
             if (context.classes().isGenerated(node.name) || context.classes().isFrozen(node.name)) {
                 continue;
             }
-            // Kept classes are not renamed, but their reflection strings can
-            // still point at classes that *are* renamed, so they must be
-            // scanned as well.
+
             for (MethodNode method : node.methods) {
                 try {
                     scanMethod(context, node, method, classKeeps, memberKeeps, scopedMembers,
@@ -99,6 +74,15 @@ public final class ReflectionAnalysisPass implements Pass {
                 }
             }
         }
+
+        StringBuilder classStrings = new StringBuilder();
+        for (String internal : classKeeps) {
+            if (classStrings.length() > 0) {
+                classStrings.append(';');
+            }
+            classStrings.append(internal).append(';').append(internal.replace('/', '.'));
+        }
+        context.classes().putMeta("reflection.classStrings", classStrings.toString());
 
         RuleSet rules = context.rules();
         boolean rewriteClassStrings = context.config().reflection().rewriteClassStrings();
@@ -382,6 +366,27 @@ public final class ReflectionAnalysisPass implements Pass {
         }
     }
 
+    private static boolean isClassNameArgument(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        int dot = value.indexOf('.');
+        int slash = value.indexOf('/');
+        if (dot > 0 || slash > 0) {
+            return true;
+        }
+        if (!Character.isJavaIdentifierStart(value.charAt(0))) {
+            return false;
+        }
+        for (int i = 1; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (!Character.isJavaIdentifierPart(c) && c != '$') {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static Hit classify(MethodInsnNode call, String value, String classContext) {
         if (value == null) {
             return null;
@@ -390,12 +395,10 @@ public final class ReflectionAnalysisPass implements Pass {
         String name = call.name;
 
         if (CLASS.equals(owner) && "forName".equals(name)) {
-            return value.indexOf('.') > 0 || value.indexOf('/') > 0
-                    ? Hit.className(value) : null;
+            return isClassNameArgument(value) ? Hit.className(value) : null;
         }
         if ((CLASS_LOADER.equals(owner) || owner.endsWith("ClassLoader")) && "loadClass".equals(name)) {
-            return value.indexOf('.') > 0 || value.indexOf('/') > 0
-                    ? Hit.className(value) : null;
+            return isClassNameArgument(value) ? Hit.className(value) : null;
         }
 
         if (CLASS.equals(owner)) {
@@ -417,7 +420,7 @@ public final class ReflectionAnalysisPass implements Pass {
         }
 
         if (owner.endsWith("ClassLoader") && "loadClass".equals(name)) {
-            return value.indexOf('.') > 0 || value.indexOf('/') > 0 ? Hit.className(value) : null;
+            return isClassNameArgument(value) ? Hit.className(value) : null;
         }
 
         return null;
@@ -476,12 +479,6 @@ public final class ReflectionAnalysisPass implements Pass {
                 || "toString".equals(name) || "valueOf".equals(name) || "substring".equals(name);
     }
 
-    /**
-     * Nested classes are named after their outer class. Keeping a nested name
-     * while the outer class is renamed breaks the InnerClasses relationship
-     * (and the reflective lookup that made us keep it in the first place), so
-     * every enclosing class is pinned as well.
-     */
     private static void addOuterClasses(Set<String> keeps, String internal) {
         int dollar = internal.lastIndexOf('$');
         while (dollar > 0) {

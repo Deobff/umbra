@@ -5,17 +5,6 @@ import io.umbra.core.model.ClassPool;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Parses Mixin configuration JSON ({@code *.mixins.json}, {@code mixins.*.json}
- * and any JSON document that looks like a mixin config).
- *
- * <p>For every config the class {@code package} is used to resolve relative
- * mixin names to internal names. Mixin classes are kept and exempted from
- * method-body rewrites (injection points are matched against the original
- * bytecode), the plugin class is kept by name and the config/refmap resources
- * are preserved verbatim. Malformed JSON is reported and only loses the class
- * list; the config resource is still marked as preserved.</p>
- */
 final class MixinConfigDetector {
 
     private MixinConfigDetector() {

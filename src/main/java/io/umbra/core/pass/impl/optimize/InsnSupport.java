@@ -9,29 +9,21 @@ import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/**
- * Instruction predicates and small helpers shared by the body optimization passes.
- *
- * <p>Everything here is a pure read of the instruction list; nothing mutates the
- * method it is handed.</p>
- */
 public final class InsnSupport implements Opcodes {
 
     private InsnSupport() {
     }
 
-    /** True when the method contains JSR/JSR_W/RET, i.e. the legacy subroutine form. */
     public static boolean hasJsrRet(MethodNode method) {
         for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
             int opcode = insn.getOpcode();
-            if (opcode == JSR || opcode == 201 /* JSR_W */ || opcode == RET) {
+            if (opcode == JSR || opcode == 201   || opcode == RET) {
                 return true;
             }
         }
         return false;
     }
 
-    /** True for ICONST_M1..ICONST_5, BIPUSH, SIPUSH and LDC of an Integer. */
     public static boolean isIntPush(AbstractInsnNode insn) {
         int opcode = insn.getOpcode();
         if (opcode >= ICONST_M1 && opcode <= ICONST_5) {
@@ -47,7 +39,6 @@ public final class InsnSupport implements Opcodes {
         return false;
     }
 
-    /** The value pushed by an {@link #isIntPush(AbstractInsnNode)} instruction. */
     public static int intPushValue(AbstractInsnNode insn) {
         int opcode = insn.getOpcode();
         if (opcode >= ICONST_M1 && opcode <= ICONST_5) {
@@ -79,11 +70,6 @@ public final class InsnSupport implements Opcodes {
         return previous;
     }
 
-    /**
-     * True when the instruction pushes exactly one value without any observable
-     * side effect (constant, local read, or an LDC that is neither a handle nor a
-     * dynamic constant).
-     */
     public static boolean isSimpleProducer(AbstractInsnNode insn) {
         int opcode = insn.getOpcode();
         if (opcode == ACONST_NULL) {
@@ -109,15 +95,13 @@ public final class InsnSupport implements Opcodes {
         }
         if (insn instanceof LdcInsnNode) {
             Object constant = ((LdcInsnNode) insn).cst;
-            // Handles and dynamic constants can run code; a class literal can throw
-            // NoClassDefFoundError, which is observable. Only plain values are safe.
+
             return !(constant instanceof ConstantDynamic) && !(constant instanceof Handle)
                     && !(constant instanceof Type);
         }
         return false;
     }
 
-    /** First local slot past the declared parameters. */
     public static int firstFreeParamSlot(MethodNode method) {
         int slot = (method.access & ACC_STATIC) == 0 ? 1 : 0;
         Type[] arguments = Type.getArgumentTypes(method.desc);

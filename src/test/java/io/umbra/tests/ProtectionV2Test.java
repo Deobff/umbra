@@ -62,23 +62,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import io.umbra.core.util.RuntimeNames;
 
-/**
- * Plain-main acceptance tests for the Umbra 3.0 obfuscation-strength passes
- * (workstream WS2): {@link TypeConfusionPass}, {@link StringEncryptionPass} v2,
- * {@link FlowObfuscationPass} v2, {@link ReflectionGatePass} and
- * {@link DecompilerNoisePass} level 4.
- *
- * <p>The test drives each pass directly on a hand-built {@link PassContext} (the
- * same way {@code FlowTest} does), serializes the result into a real JAR, runs
- * that JAR in a child JVM, checks the demo still prints {@code OK}, asks
- * {@link UmbraVerifier} to link every produced class, proves byte-level
- * determinism for a seed and scans the output for plaintext string constants.
- * It therefore stays valid while {@code UmbraEngine} configuration is still
- * being wired by the integration owner.</p>
- *
- * <p>Nothing here needs network access; the only optional external tool is the
- * vendored CFR jar under {@code qa/tools} used for decompiler evidence.</p>
- */
 public final class ProtectionV2Test {
 
     private static final long SEED = 424242L;
@@ -420,8 +403,7 @@ public final class ProtectionV2Test {
                 "C:\\Program Files\\Java\\jdk-26.0.1\\bin\\java.exe",
                 "C:\\Program Files\\Zulu\\zulu-21\\bin\\java.exe"
         }) {
-            // A truncated install leaves a zero-byte java.exe behind: it exists but
-            // cannot be executed, so launching it fails with Win32 error 193.
+
             if (!Files.exists(Paths.get(candidate)) || Files.size(Paths.get(candidate)) == 0L) {
                 continue;
             }

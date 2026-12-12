@@ -25,29 +25,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Embeds a deterministic, vendor-neutral watermark.
- *
- * <p>A protected archive must not advertise the tool that produced it: earlier
- * versions wrote {@code Umbra-Watermark: UMBRA|<id>|1.0.0|seed=<hex>} and
- * {@code Umbra-Version} into the output manifest, plus a
- * {@code Created-By: Umbra 1.0.0} attribute. That handed an analyst the tool
- * name, its version and the build seed (which drives class naming), so the
- * manifest is now left untouched by default. {@code watermark.manifest=true}
- * restores a <em>neutral</em> {@code Build-Marker} attribute for deployments
- * that must trace leaks; the marker itself never contains the seed.</p>
- *
- * <p>{@code watermark.blind} (default true) stops writing the marker as a
- * synthetic field constant, which {@code javap} prints and one ASM pass deletes.
- * The digest is XORed with a per-build keystream derived through
- * {@link Cipher#hmacSha256(byte[], byte[])} and split into four fragments that
- * only exist as {@code LDC <fragment>}{@code POP} pairs inside synthetic methods
- * nobody calls; each pair is surrounded by decoy {@code LineNumberTable} entries
- * whose count encodes the fragment index. The cleared payload never appears as a
- * readable string, and a single fragment is meaningless on its own.
- * {@code watermark.blind=false} keeps the old field form, which
- * {@code WatermarkTracer} still recognises.</p>
- */
 public final class WatermarkPass implements Pass {
 
     public static final String MARKER_PREFIX = "wm1|";
@@ -262,7 +239,7 @@ public final class WatermarkPass implements Pass {
         }
         String candidate;
         do {
-            candidate = "z$" + Integer.toHexString(random.nextInt() & 0xFFFFFFF);
+            candidate = "u$" + Integer.toHexString(random.nextInt() & 0xFFFFFFF);
         } while (taken.contains(candidate + "()V"));
         return candidate;
     }

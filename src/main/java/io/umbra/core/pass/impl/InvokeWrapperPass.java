@@ -19,18 +19,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Wraps static calls to program methods in generated forwarding methods.
- *
- * <p>Only calls whose declaring method is accessible from the caller are
- * wrapped, and only input classes participate. The pass is off by default
- * because it increases method count noticeably.</p>
- */
 public final class InvokeWrapperPass implements Pass {
 
     @Override
     public String name() {
-        return "invoke-wrapper";
+        return "invocation-wrapping";
     }
 
     @Override
@@ -95,7 +88,7 @@ public final class InvokeWrapperPass implements Pass {
                     if (!accessible(context.hierarchy(), node, declaring, access)) {
                         continue;
                     }
-                    String wrapperName = unique(methodNames, "z$w");
+                    String wrapperName = unique(methodNames, "u$w");
                     wrappers.add(new Wrapper(method, call, wrapperName));
                     created++;
                 }

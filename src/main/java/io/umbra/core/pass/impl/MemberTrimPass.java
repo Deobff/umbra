@@ -17,18 +17,11 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/**
- * Removes unreferenced private members.
- *
- * <p>This is a deliberately conservative subset: only private methods and
- * fields are considered, annotated members are kept, and the pass is disabled
- * by default. Three iterations handle chains of unused private helpers.</p>
- */
 public final class MemberTrimPass implements Pass {
 
     @Override
     public String name() {
-        return "member-trim";
+        return "unused-member-removal";
     }
 
     @Override

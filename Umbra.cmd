@@ -1,14 +1,4 @@
 @echo off
-rem Umbra desktop launcher: double-click to start the interface.
-rem
-rem Works in two layouts:
-rem   working tree  E:\...\Umbra\        -> dist\umbra.jar + gui-fx\umbra-gui-fx.jar
-rem   packaged      E:\...\Umbra\dist\   -> umbra.jar      + umbra-gui-fx.jar
-rem
-rem Prefers the JavaFX console (the current front end) and falls back to the
-rem console embedded in umbra.jar when no JavaFX-capable JDK 8 is installed, so a
-rem double-click never just fails.
-rem Set UMBRA_LAUNCH_DRYRUN=1 to print the resolved command instead of launching.
 setlocal
 set "ROOT=%~dp0"
 
@@ -48,7 +38,6 @@ if defined FXJAR if defined JFX_JAVA_HOME (
   exit /b 0
 )
 
-rem No JavaFX runtime available: the engine jar carries the classic console.
 if defined UMBRA_LAUNCH_DRYRUN (
   echo javaw -jar "%ENGINE%"
   endlocal

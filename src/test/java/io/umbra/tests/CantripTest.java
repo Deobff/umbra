@@ -17,7 +17,6 @@ import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Checks the Cantrip dialect VM2 payload layer and its interpreter. */
 public final class CantripTest {
 
     private static int checks;
@@ -65,7 +64,8 @@ public final class CantripTest {
             options.put("antiLlm.enabled", "false");
             options.put("string.allowKeylessFallback", "true");
             Path output = dir.resolve("cantrip.jar");
-            UmbraConfig config = GuiConfig.build(input, output, 912L, options, dir);
+            UmbraConfig config = GuiConfig.build(input, output, options, dir)
+                    .toBuilder().seed(912L).build();
             EngineResult result = new UmbraEngine(Log.console(false)).run(config, null);
             Map<String, Long> stats = result.stats().snapshot();
             check(stat(stats, "virtualization.methods") > 0, "VM2 virtualized methods");

@@ -5,23 +5,14 @@ import io.umbra.core.api.PassContext;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Running counters for the polymorphic int mask layer.
- *
- * <p>One instance lives inside each {@link IntMaskCodec}; the pass reports it
- * once with {@link #report(PassContext)}. The counters mirror CONTRACT §6: the
- * number of encoded sites, the total number of mask stages materialised for
- * them, and a mixed text line of the families that were emitted.</p>
- */
 public final class IntegerMaskStats {
 
-    /** Sites that received a mask chain. */
     public static final String SITES = "integer.masks.sites";
-    /** Total mask stages across all sites. */
+
     public static final String TOTAL = "integer.masks.total";
-    /** Family mix, e.g. {@code "xor=140,add=122,sub=118"}. */
+
     public static final String FAMILIES = "integer.masks.families";
-    /** Chains that had to be rebuilt because a non-invertible family was drawn. */
+
     public static final String SWAPPED = "integer.masks.swapped";
 
     private long sites;
@@ -29,7 +20,6 @@ public final class IntegerMaskStats {
     private long swapped;
     private final Map<String, Long> families = new LinkedHashMap<String, Long>();
 
-    /** Records one site chain: one site, its stage count and its families. */
     public synchronized void record(IntMaskStack stack) {
         if (stack == null) {
             return;
@@ -46,7 +36,6 @@ public final class IntegerMaskStats {
         families.put(family, Long.valueOf(current == null ? 1L : current.longValue() + 1L));
     }
 
-    /** One chain was drawn non-invertible and rebuilt from reversible families. */
     public synchronized void swapped() {
         swapped++;
     }
@@ -63,7 +52,6 @@ public final class IntegerMaskStats {
         return swapped;
     }
 
-    /** The family mix as {@code "family=count"} pairs, in first-seen order. */
     public synchronized String familiesText() {
         StringBuilder out = new StringBuilder();
         for (Map.Entry<String, Long> entry : families.entrySet()) {
@@ -75,7 +63,6 @@ public final class IntegerMaskStats {
         return out.toString();
     }
 
-    /** Folds another accumulator into this one. */
     public void merge(IntegerMaskStats other) {
         if (other == null) {
             return;
@@ -94,7 +81,6 @@ public final class IntegerMaskStats {
         }
     }
 
-    /** Writes the counters into the run statistics. */
     public void report(PassContext context) {
         if (context == null) {
             return;

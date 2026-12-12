@@ -4,17 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 
-/**
- * Cantrip dialect interpreter used by the optional Cantrip layer.
- *
- * <p>The program is a sequence of classic Cantrip commands
- * ({@code > < + - . [ ]}) plus the dialect command {@code ~<int>;} which sets
- * the current cell to a signed integer. VM2 payload chunks are emitted as
- * {@code ~value;.} sequences: the ciphertext integers are reconstructed by the
- * interpreter instead of by a plain array-initialisation loop.</p>
- *
- * <p>Single self-contained class, JDK only, no nested classes.</p>
- */
 public final class UmbraCantrip {
 
     private UmbraCantrip() {

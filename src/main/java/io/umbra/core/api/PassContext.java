@@ -14,7 +14,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
-/** Shared, mutable state for one Umbra run. */
 public final class PassContext {
 
     private final UmbraConfig config;
@@ -77,21 +76,6 @@ public final class PassContext {
         return secrets.containsKey(name);
     }
 
-    /**
-     * The per-build root every protection layer derives from.
-     *
-     * <p>Derived from {@code config.seed()} through {@link BuildRoot}, so a run is
-     * reproducible for a given seed (see ARCHITECTURE.md). It used to be drawn from
-     * an <em>unseeded</em> {@code SecureRandom}: two runs with the same seed then
-     * agreed only on the generated entry names, every payload byte differed, and
-     * the archives landed a few bytes apart, which made {@code --seed} promise the
-     * opposite of what it delivered.</p>
-     *
-     * <p>Reproducibility is safe because the root reaches the archive either way -
-     * the native library embeds derivations of it and the seed-bound fallback keeps
-     * its half in the loader - so keep the deployment seed private: two archives
-     * built from the same seed carry the same root.</p>
-     */
     public byte[] keyRoot() {
         byte[] existing = secret(NATIVE_KEY_ROOT);
         if (existing != null) {

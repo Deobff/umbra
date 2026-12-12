@@ -2,28 +2,6 @@ package io.umbra.core.util;
 
 import java.util.Random;
 
-/**
- * Semantic-decoy names for the renamer (P7).
- *
- * <p>A flat rename turns the archive into a pile of one-letter classes, which
- * makes the real business classes stand out as soon as an analyst sorts by size
- * or references. This helper supplies names that look like ordinary third-party
- * libraries instead: an analyst skimming {@code org/apache/commons/lang3/...}
- * deprioritises it, and a class named {@code StringUtils} is a much less
- * attractive target than one named {@code AccountService}.</p>
- *
- * <p>Two hard constraints drive the design:</p>
- * <ul>
- *   <li>the mapping is applied to a <em>whole source package</em> at once, so
- *       package-private and protected access between moved classes keeps
- *       working (splitting a package across two new packages raises
- *       {@code IllegalAccessError} at run time);</li>
- *   <li>every generated package carries a short per-build segment, so it can
- *       never collide with the real library of the same name and never lands in
- *       a JDK-owned namespace ({@code java.*}, {@code javax.*}, {@code jdk.*});
- *       {@link #existsInJdk(String)} is an extra runtime check on top.</li>
- * </ul>
- */
 public final class DecoyNames {
 
     private static final String[] PACKAGES = {

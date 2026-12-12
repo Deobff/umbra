@@ -34,65 +34,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Opaque predicates with a rolling block state (port of the reference implementation's
- * {@code IntegerBlockPredicateRenderer} and its renderer/seed-loader families).
- *
- * <h3>Why it works</h3>
- *
- * <p>Every transformed method gets one extra int local, the <em>rolling state</em>
- * {@code p}. It is written once at the entry with the entry block's seed and
- * rewritten on every control-flow edge to the successor's seed:</p>
- *
- * <pre>
- *   entry:        p = enc(seed(entry), methodPrivate)
- *   edge A -&gt; B:  p = enc(seed(B), seed(A))          == p ^ (seed(A) ^ seed(B))
- *   head of B:    if ((p ^ seed(B)) != 0) &lt;- dead block  (always true on the real path)
- * </pre>
- *
- * <p>{@code enc(outcome, starting)} is the reference's {@code XorNumberTransformer}:
- * {@code (outcome ^ starting) ^ <run time value of the state>}. The build-time
- * half never appears as a literal - it goes through the per-class
- * {@link io.umbra.core.pass.impl.flow.RuntimeTable} {@code int[]}, whose contents
- * are produced by an xorshift chain seeded from {@code System.nanoTime()} in
- * {@code <clinit>} - so no single algebraic rewrite recovers the seed.</p>
- *
- * <p>The guard is always true by construction, and the truth is not a
- * mathematical identity but data flow: only a path that ran the edge setter for
- * the block arrives with {@code p == seed(B)}. Patching a jump, re-entering a
- * block or reusing a block leaves the state one step behind, the comparison
- * flips, and control falls into the dead block. Exception handlers are the one
- * entry that bypasses an edge setter, so a handler block is never guarded and
- * every edge leaving it assigns the successor seed absolutely instead of
- * relative to the state.</p>
- *
- * <h3>Shapes</h3>
- *
- * <p>{@code opaque.renderer} selects the always-true guard
- * ({@code conditional}, {@code switch}, {@code exception}, {@code unconditional},
- * {@code internal} or {@code mix}) and {@code opaque.seed} selects the value
- * shape of the state ({@code static}, {@code enhanced}, {@code exception},
- * {@code switch}, {@code internal} or {@code mix}). Both dimensions keep a
- * separate counter.</p>
- *
- * <h3>Safety</h3>
- *
- * <p>Everything runs through {@link MethodGate}: the method is transformed on a
- * copy, verified, and only then committed; a rejected method keeps its original
- * bytes. Nothing is inserted where the entry frame is not empty (a merged block
- * with a live operand stack, an exception handler), on a constructor before
- * {@code super()} (constructors are not eligible at all), or across a try-range
- * boundary - the guards are stack-neutral, so existing ranges keep covering the
- * same operand stack. The class is rolled back as a whole if the result does not
- * serialize.</p>
- */
 public final class OpaquePass implements Pass {
 
     private static final String LABEL = "umbra.opaque.predicates";
 
     @Override
     public String name() {
-        return "opaque";
+        return "opaque-predicates";
     }
 
     @Override
@@ -105,11 +53,6 @@ public final class OpaquePass implements Pass {
         return context.config().optionBool("opaque.enabled", false);
     }
 
-    /**
-     * The deterministic stream every seed, name and shape choice of this class
-     * comes from. Derived from the seed, a private domain label and the class
-     * name, so this layer is reproducible whatever the passes around it draw.
-     */
     private static Random classStream(PassContext context, String className) {
         byte[] material = io.umbra.core.util.BuildRoot.derive(context.config().seed(), LABEL);
         long domain = 0L;
@@ -286,10 +229,6 @@ public final class OpaquePass implements Pass {
                 Integer.valueOf(rollbacks));
     }
 
-    /**
-     * Rewrites one method. Returns true only when at least one guard was emitted,
-     * so a method that can take no predicate keeps its original bytes.
-     */
     private static boolean instrument(ClassState state, MethodNode method, String owner,
                                       int rate, int maxBlocks, boolean deadCode,
                                       Random random, String rendererOption, Tally tally) {
@@ -336,9 +275,6 @@ public final class OpaquePass implements Pass {
         prelude.add(new VarInsnNode(Opcodes.ISTORE, local));
         method.instructions.insert(prelude);
 
-        // Edge setters first: a fall-through setter lands before the target block's
-        // labels and every forward edge gets a stub at the end of the method, so the
-        // guard that is inserted afterwards always runs once the state is correct.
         InsnList stubs = new InsnList();
         InsnList deferred = new InsnList();
         int stubCount = 0;
@@ -398,12 +334,10 @@ public final class OpaquePass implements Pass {
         if (stubCount > 0) {
             method.instructions.add(stubs);
         }
-        // Exception handlers go last: ASM's frame computation cannot order a handler
-        // that sits between its protected range and the code that follows it.
+
         method.instructions.add(deferred);
         if (guards == 0) {
-            // Every block was already accounted for by the counters above (rate,
-            // stack, handler), so counting the method again would double count.
+
             tally.add(mine);
             return false;
         }
@@ -436,12 +370,6 @@ public final class OpaquePass implements Pass {
         return !method.name.startsWith("<");
     }
 
-    /**
-     * Restores a rolled-back class in place: the original {@link MethodNode}
-     * objects keep their annotations and the snapshotted bodies are put back, and
-     * the members {@code materialize()} added are dropped with the method and
-     * field lists.
-     */
     private static void restore(ClassNode node, List<MethodNode> originals,
                                 List<MethodNode> snapshots, List<FieldNode> fields) {
         for (int i = 0; i < originals.size() && i < snapshots.size(); i++) {
@@ -485,7 +413,6 @@ public final class OpaquePass implements Pass {
         return Math.max(0, Math.min(100, value));
     }
 
-    /** Mutable counter bag; merged into the run totals only when a class is kept. */
     private static final class Tally {
         int blocks;
         int setters;

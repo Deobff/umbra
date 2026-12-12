@@ -44,16 +44,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Self-test for {@link NumberHashPass}.
- *
- * <p>Plain-main harness (no JUnit): a non-zero exit fails the build. It covers
- * the five things the pass contract asks for - codec algebra over the whole int
- * domain, a real JVM executing the transformed class, coexistence with the
- * integer-encryption layer that runs right after it, determinism for a fixed
- * seed, and the {@code JSR}/{@code RET} rollback path - plus a record of which
- * reference formulas are bijections and which are restricted (see {@link Hashes}).</p>
- */
 public final class NumberHashTest {
 
     private static final String TARGET = "test/NumberHashTarget";
@@ -108,10 +98,6 @@ public final class NumberHashTest {
         watchdog.start();
     }
 
-    // ------------------------------------------------------------------
-    // 1. codec algebra
-    // ------------------------------------------------------------------
-
     private static void testCodecRoundTrip() {
         System.out.println("NumberHashTest: codec round-trip");
         int[] interesting = {
@@ -144,8 +130,6 @@ public final class NumberHashTest {
             check(checked > 0, name + " exercised");
         }
 
-        // A denser sweep: 4M values per codec, which covers every low-bit pattern
-        // that a rotation or a byte-table step can depend on.
         int sweep = 1 << 22;
         for (int c = 0; c < CODECS.length; c++) {
             NumberHashCodec codec = Codecs.create(CODECS[c], new Random(1234L + c));
@@ -161,15 +145,10 @@ public final class NumberHashTest {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 2. the reference formulas and their real domains
-    // ------------------------------------------------------------------
-
     private static void testStrictFormulas() {
         System.out.println("NumberHashTest: reference hash domains");
         Random random = new Random(0xDEADL);
 
-        // skid / intellij: an involution, therefore a bijection.
         for (int i = 0; i < 200000; i++) {
             int value = random.nextInt();
             if (Hashes.skidStrict(Hashes.skidStrict(value)) != value) {
@@ -181,11 +160,9 @@ public final class NumberHashTest {
         check(Hashes.intellijStrict(0x7ABCDEF1) == Hashes.skidStrict(0x7ABCDEF1),
                 "IntelliJ and the reference share the reference formula");
 
-        // The reference emitted shift 29 while its constant side used 16.
         check(Hashes.skidDonorEmitted(0x20000000) != Hashes.skidStrict(0x20000000),
                 "reference SkidHash emitted a different shift than it hashed with");
 
-        // bitwise: agrees with a real rotate only for non-negative inputs.
         check(Hashes.bitwiseStrict(Integer.MAX_VALUE) == Hashes.rotateLeft3(Integer.MAX_VALUE),
                 "bitwise hash matches rotateLeft on the non-negative domain");
         check(Hashes.bitwiseStrict(Integer.MIN_VALUE) != Hashes.rotateLeft3(Integer.MIN_VALUE),
@@ -201,12 +178,10 @@ public final class NumberHashTest {
                 "bitwise hash is not injective on the negative domain (collision "
                         + (collision == null ? "none" : collision[0] + "/" + collision[1]) + ")");
 
-        // legacy: zero-guarded and non-injective.
         check(Hashes.legacyStrict(0) == 0, "legacy hash keeps its x == 0 guard");
         check(Hashes.legacyStrict(1) == Hashes.legacyStrict(0),
                 "legacy hash collides at 0 and 1 (it is not a codec)");
 
-        // Every codec in the catalogue must be a bijection on the full domain.
         for (int c = 0; c < CODECS.length; c++) {
             check(Codecs.create(CODECS[c], new Random(c)).bijective(),
                     CODECS[c] + " codec is full-domain");
@@ -214,10 +189,6 @@ public final class NumberHashTest {
         check(Codecs.MIX.equals(Codecs.canonical("nonsense")), "unknown codec falls back to mix");
         check(Codecs.LEGACY.equals(Codecs.canonical(" LEGACY ")), "codec names are trimmed and lower-cased");
     }
-
-    // ------------------------------------------------------------------
-    // 3. real JVM: define the transformed class and call it
-    // ------------------------------------------------------------------
 
     private static void testRealJvm(boolean spill) throws Exception {
         System.out.println("NumberHashTest: real JVM (spill=" + spill + ")");
@@ -281,7 +252,6 @@ public final class NumberHashTest {
         long[] actual = (long[]) invoke(load(bytes), "longValues");
         check(Arrays.equals(longs, actual), "JVM returns the original long constants");
 
-        // Off by default: a long must survive untouched.
         UmbraConfig off = config(777L,
                 NumberHashPass.OPTION_ENABLED, "true",
                 NumberHashPass.OPTION_MAX_PER_METHOD, "5000");
@@ -292,10 +262,6 @@ public final class NumberHashTest {
         long[] offActual = (long[]) invoke(load(serialize(offNode)), "longValues");
         check(Arrays.equals(longs, offActual), "untouched longs still round-trip");
     }
-
-    // ------------------------------------------------------------------
-    // 4. coexistence with the integer layer that runs at order 80
-    // ------------------------------------------------------------------
 
     private static void testCoexistWithIntegerEncryption() throws Exception {
         System.out.println("NumberHashTest: coexistence with integer-encryption");
@@ -333,10 +299,6 @@ public final class NumberHashTest {
                         + describeMismatch(values, actual));
     }
 
-    // ------------------------------------------------------------------
-    // 5. determinism
-    // ------------------------------------------------------------------
-
     private static void testDeterminism() throws Exception {
         System.out.println("NumberHashTest: determinism");
         int[] values = boundaryValues(400);
@@ -356,10 +318,6 @@ public final class NumberHashTest {
         check(value(firstStats, "numberHash.sites") == value(secondStats, "numberHash.sites"),
                 "same seed produces the same site count");
     }
-
-    // ------------------------------------------------------------------
-    // 6. JSR/RET rollback
-    // ------------------------------------------------------------------
 
     private static void testJsrRollback() throws Exception {
         System.out.println("NumberHashTest: JSR/RET rollback");
@@ -384,16 +342,6 @@ public final class NumberHashTest {
                 "the untouched JSR method still runs");
     }
 
-    // ------------------------------------------------------------------
-    // helpers
-    // ------------------------------------------------------------------
-
-    /**
-     * Boundary probes used both as constants and as the "did the literal
-     * survive?" probe set. They are deliberately values that a decoder's own
-     * program constants (0xFF, -256, 16, 32, a rotation amount) cannot
-     * coincidentally equal, so a survivor means the site was left alone.
-     */
     private static int[] fixedProbes() {
         return new int[] {
                 Integer.MIN_VALUE, Integer.MIN_VALUE + 1, Integer.MAX_VALUE,
@@ -555,8 +503,7 @@ public final class NumberHashTest {
         try {
             original = UmbraClassWriter.toBytesPreservingFrames(node, hierarchy);
         } catch (RuntimeException ignored) {
-            // A class with JSR/RET cannot always be re-serialized in preserve mode;
-            // the stored original bytes are informational for this test.
+
             original = new byte[0];
         }
         pool.putClass(node.name + ".class", original, node);
@@ -577,13 +524,6 @@ public final class NumberHashTest {
         return load(bytes, true);
     }
 
-    /**
-     * @param checkAdapter run ASM's static analyzer first. Disabled for the
-     *                     {@code JSR}/{@code RET} class: ASM's analyzer rejects
-     *                     subroutines, while the real JVM verifier still accepts
-     *                     them below version 51, which is exactly what that test
-     *                     is about.
-     */
     private static Class<?> load(byte[] bytes, boolean checkAdapter) {
         if (checkAdapter) {
             StringWriter writer = new StringWriter();
@@ -635,13 +575,6 @@ public final class NumberHashTest {
         return opcodes;
     }
 
-    /**
-     * A single, unambiguous site: with one codec and one constant, the literal
-     * must be gone from the whole class, because nothing else can reintroduce
-     * it. This is the precise version of "the pool no longer carries the value"
-     * (the mixed-codec test cannot assert it directly: a rotation codec maps
-     * small round numbers onto the very boundary values used as probes).
-     */
     private static void testSingleSiteRemoval() throws Exception {
         System.out.println("NumberHashTest: single-site removal");
         final int probe = 0x13572468;
@@ -673,7 +606,6 @@ public final class NumberHashTest {
                 "the decoder restores the original value");
     }
 
-    /** Whether any method still pushes one of these values directly. */
     private static boolean hasPushOf(byte[] bytes, int[] values) {
         ClassNode node = new ClassNode();
         new ClassReader(bytes).accept(node, 0);

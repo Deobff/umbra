@@ -12,12 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 
-/**
- * Writes a ProGuard-style mapping file.
- *
- * <p>Member entries use {@code name:descriptor -> newName}; the descriptor is a
- * JVM descriptor so the file is unambiguous even for overloads.</p>
- */
 public final class MappingWriter {
 
     private MappingWriter() {

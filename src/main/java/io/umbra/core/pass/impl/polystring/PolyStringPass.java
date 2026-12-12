@@ -33,41 +33,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Per-class polymorphic string decryption.
- *
- * <p>Ported from aidsfuscator's decryptor family
- * ({@code Poly1StringDecryptor} / {@code Poly2StringDecryptor}) and its loop
- * carriers ({@code ForLoopStringMask} / {@code DoWhileLoopStringMask}), plus
- * the reference implementation's {@code the Caesar generator}, {@code the IV generator}
- * and the pooled {@code StringPoolerEncryptionGenerator}.</p>
- *
- * <h3>Why a separate pass</h3>
- *
- * <p>{@link io.umbra.core.pass.impl.StringEncryptionPass} injects one shared
- * decryptor per archive with a fixed shape, which is the cheapest thing for a
- * signature scanner to find. The reference engines do the opposite: every class gets
- * its own decryptor with a random argument layout, a random chain of reversible
- * per-character masks, and a key that includes a hash of the <em>call site</em>
- * taken from the runtime stack trace, so the same ciphertext can only be replayed
- * from the frame it was built for.</p>
- *
- * <p>This pass therefore runs at order 69, one step before the classic string
- * pass at 70: it consumes the {@code LDC} string sites it selects and leaves the
- * rest untouched, so both layers coexist without either being modified.</p>
- */
 public final class PolyStringPass implements Pass {
 
     private static final String LABEL = "umbra.polyStrings.v1";
 
-    /**
-     * Longest plaintext a single site may carry.
-     *
-     * <p>Each payload entry is emitted as one {@code LDC String}. A class-file
-     * {@code CONSTANT_Utf8} entry is limited to 65535 modified-UTF-8 bytes and the
-     * masked characters are mostly encoded in three bytes, so a longer literal would
-     * make the whole helper unserialisable and roll the class back.</p>
-     */
     private static final int MAX_PAYLOAD_CHARS = 20000;
 
     private static final int ROLE_INDEX = 0;
@@ -77,7 +46,7 @@ public final class PolyStringPass implements Pass {
 
     @Override
     public String name() {
-        return "poly-strings";
+        return "string-polymorphism";
     }
 
     @Override
@@ -154,9 +123,7 @@ public final class PolyStringPass implements Pass {
                         skippedShort++;
                         continue;
                     }
-                    // A payload entry becomes one LDC String constant; a CONSTANT_Utf8
-                    // entry is capped at 65535 modified-UTF-8 bytes, and the masked
-                    // characters are mostly three bytes wide.
+
                     if (value.length() > MAX_PAYLOAD_CHARS) {
                         skippedLong++;
                         continue;
@@ -279,7 +246,6 @@ public final class PolyStringPass implements Pass {
         return new Random(domain ^ (nameHash * 0x9E3779B97F4A7C15L) ^ context.config().seed());
     }
 
-    /** One string constant of the target class and how it is encoded. */
     private static final class Site {
         final MethodNode method;
         final LdcInsnNode insn;
@@ -298,7 +264,6 @@ public final class PolyStringPass implements Pass {
         }
     }
 
-    /** Everything the helper class needs for one target class. */
     private static final class Plan {
         final String owner;
         final List<Site> sites;
@@ -335,8 +300,7 @@ public final class PolyStringPass implements Pass {
             this.sawEmpty = anyEmpty;
             boolean doWhileRequested = "dowhile".equals(loopMode)
                     || ("mix".equals(loopMode) && random.nextInt(2) == 0);
-            // A do-while carrier runs the body before the length test; an empty
-            // string would never terminate, so it falls back to the for carrier.
+
             this.doWhile = doWhileRequested && !anyEmpty;
             int draw = maskCount > 0 ? maskCount : 1 + random.nextInt(4);
             this.chain = MaskChain.random(random, draw, true);
@@ -344,9 +308,7 @@ public final class PolyStringPass implements Pass {
             for (int i = 0; i < order.length; i++) {
                 order[i] = i;
             }
-            // Every role takes part in the shuffle, including the index: the reference
-            // reshuffles all of Poly1's arguments and lets the index be a narrow type
-            // as well, so a fixed first position would be a fingerprint.
+
             for (int i = order.length - 1; i > 0; i--) {
                 int j = random.nextInt(i + 1);
                 int swap = order[i];
@@ -409,8 +371,7 @@ public final class PolyStringPass implements Pass {
                     plan.traceField, "[Ljava/lang/Object;", null, null));
         }
         if (plan.cacheField != null) {
-            // The call sites live in the target class, so the cache has to be
-            // reachable from there.
+
             helper.fields.add(new FieldNode(
                     Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
                     plan.cacheField, "[Ljava/lang/String;", null, null));
@@ -489,11 +450,7 @@ public final class PolyStringPass implements Pass {
         Site site = plan.sites.get(index);
         if (site.payload == null) {
             char[] chars = encodePayload(plan, site);
-            // Class encryption scans its plaintext helpers for "@@" and treats a hit as
-            // an unreplaced template placeholder. An encoded payload is arbitrary
-            // 16-bit text, so two '@' characters can land next to each other by chance
-            // and would abort the whole build. Re-key the site until the payload is
-            // free of that pair; the runtime cancels keyA out, so any key works.
+
             int attempts = 0;
             while (containsAtPair(chars) && attempts < 64) {
                 site.keyA ^= 0x5A17 + attempts;
@@ -519,9 +476,7 @@ public final class PolyStringPass implements Pass {
         {
             for (int i = 0; i < chars.length; i++) {
                 int value = chars[i];
-                // The runtime applies the masks, then the codec, then the call-site
-                // key pair; the payload therefore has to undo those in the reverse
-                // order (the trace hash is folded in here, per site).
+
                 value ^= site.trace ^ site.keyA;
                 value = plan.codec.encode(value, i, site.keyB);
                 value = plan.chain.encode(value, i, site.keyC);
@@ -553,13 +508,11 @@ public final class PolyStringPass implements Pass {
         int keySlot = argSlots[ROLE_KEY_C];
         method.maxLocals = cursor;
 
-        // idx = arg(index) ^ idxXor
         loadArg(body, plan, ROLE_INDEX, argSlots[ROLE_INDEX]);
         AsmUtil.pushInt(body, plan.idxXor);
         body.add(new InsnNode(Opcodes.IXOR));
         body.add(new VarInsnNode(Opcodes.ISTORE, idxSlot));
 
-        // arr = POOL[idx].toCharArray()
         body.add(new FieldInsnNode(Opcodes.GETSTATIC, plan.helperName, plan.poolField,
                 "[Ljava/lang/String;"));
         body.add(new VarInsnNode(Opcodes.ILOAD, idxSlot));
@@ -592,9 +545,7 @@ public final class PolyStringPass implements Pass {
             body.add(new InsnNode(Opcodes.AASTORE));
             body.add(have);
             body.add(new VarInsnNode(Opcodes.ALOAD, cachedSlot));
-            // getStackTrace() starts at the method that created the throwable, i.e.
-            // this decryptor: [0] is the decryptor, [1] is the call site. (The
-            // Throwable constructor frame is not part of the array.)
+
             body.add(new InsnNode(Opcodes.ICONST_1));
             body.add(new InsnNode(Opcodes.AALOAD));
             body.add(new VarInsnNode(Opcodes.ASTORE, elementSlot));
@@ -669,13 +620,6 @@ public final class PolyStringPass implements Pass {
         return method;
     }
 
-    /**
-     * Pooled entry point: the first call at a site runs the decoder and stores the
-     * result in the class cache, later calls return the cached value, so repeated
-     * evaluation of the same constant never re-runs the loop (the reference implementation's
-     * {@code StringPoolerEncryptionGenerator} shape). The cache lives in the helper,
-     * so no call site needs a guard of its own.
-     */
     private static MethodNode pooledWrapper(PassContext context, Plan plan) {
         MethodNode method = new MethodNode(
                 Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
@@ -725,7 +669,6 @@ public final class PolyStringPass implements Pass {
         return method;
     }
 
-    /** Re-pushes one declared argument unchanged (a {@code long} stays a long). */
     private static void pushArg(InsnList body, Plan plan, int role, int slot) {
         body.add(new VarInsnNode(plan.longArg[role] ? Opcodes.LLOAD : Opcodes.ILOAD, slot));
     }
@@ -743,18 +686,6 @@ public final class PolyStringPass implements Pass {
         return method.name + method.desc;
     }
 
-    /**
-     * Replaces this method's string sites in encounter order.
-     *
-     * <p>The work method is a deep copy, so the site instructions collected from
-     * the original are different objects; the copy preserves the {@code LDC}
-     * sequence, so the sites are matched positionally instead of by identity.</p>
-     */
-    /**
-     * Defines the generated helper in a throwaway loader so the real JVM verifier
-     * checks the decoder body (the transform gate only covers methods of the input
-     * class, not methods this pass generates).
-     */
     private static boolean usable(ClassNode helper) {
         try {
             final byte[] bytes = UmbraClassWriter.toBytes(helper, new Hierarchy());
@@ -768,8 +699,7 @@ public final class PolyStringPass implements Pass {
                     return super.findClass(name);
                 }
             };
-            // defineClass only loads; Class.forName(..., initialize=true) links and
-            // therefore runs the real bytecode verifier over the decoder body.
+
             Class.forName(dotted, true, loader);
             return true;
         } catch (Throwable failure) {
@@ -794,8 +724,7 @@ public final class PolyStringPass implements Pass {
             Site site = sites.get(cursor);
             String constant = (String) ((LdcInsnNode) insn).cst;
             if (!site.plaintext.equals(constant)) {
-                // A site was altered earlier in the pipeline; leave this one alone
-                // rather than corrupting an unrelated constant.
+
                 continue;
             }
             cursor++;

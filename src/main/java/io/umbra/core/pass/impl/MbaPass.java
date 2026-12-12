@@ -19,38 +19,6 @@ import org.objectweb.asm.tree.VarInsnNode;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
-/**
- * Mixed Boolean-Arithmetic (MBA) rewriting.
- *
- * <p>Integer and long arithmetic is replaced by algebraically equivalent
- * expressions built from bitwise and additive operations, and integer/long
- * constants are re-materialised through a per-method runtime key. All
- * identities are exact in two's complement modular arithmetic, so overflow,
- * array indexes, comparison results and branch conditions are unchanged.</p>
- *
- * <p>Genuine rewrite families (verified for every 32/64-bit input by
- * {@code FlowTest}):</p>
- * <pre>
- *   a + b = (a | b) + (a &amp; b)
- *   a - b = (a ^ b) - ((~a &amp; b) &lt;&lt; 1)
- *   a ^ b = (a | b) - (a &amp; b)
- *   a &amp; b = (a | b) - (a ^ b)
- *   a | b = (a &amp; b) + (a ^ b)
- * </pre>
- *
- * <p>The int forms use only stack shuffles; the long forms use two scratch
- * locals because the JVM has no instruction that duplicates two category-2
- * values at once.</p>
- *
- * <p>Constants are not re-materialised through a cancelling runtime key (the old
- * {@code ((c ^ K) ^ k) ^ (K ^ k)} shape collapsed to {@code c} with one
- * algebraic rewrite, W3/W4). They are read as the xor of two entries of the
- * per-class runtime table ({@link RuntimeTable}): both entries come out of an
- * xorshift chain seeded in {@code <clinit>}, so folding the constant requires
- * array scalarisation plus cross-{@code <clinit>} data flow. When the class
- * pair budget is exhausted the literal is left untouched instead of falling back
- * to a foldable shape.</p>
- */
 public final class MbaPass implements Pass {
 
     private static final int[] INT_OPS = {
@@ -62,7 +30,7 @@ public final class MbaPass implements Pass {
 
     @Override
     public String name() {
-        return "mba";
+        return "mixed-boolean-arithmetic";
     }
 
     @Override

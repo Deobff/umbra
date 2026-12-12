@@ -7,16 +7,6 @@ import org.objectweb.asm.tree.ClassNode;
 
 import java.util.List;
 
-/**
- * Scans class-level annotations for mod-loader, Mixin and coremod markers.
- *
- * <p>Any class carrying an annotation from a known loader/Mixin namespace is
- * kept by name, because the loader or the Mixin runtime discovers it
- * reflectively or from metadata. {@code @Mixin} classes additionally become
- * body-transform exempt together with their declared target classes. Classes
- * implementing {@code IFMLLoadingPlugin}/{@code ICoreMod} are frozen like
- * manifest-declared coremods.</p>
- */
 final class ClassAnnotationDetector {
 
     private static final String MIXIN_ANNOTATION = "Lorg/spongepowered/asm/mixin/Mixin;";

@@ -4,16 +4,6 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/**
- * Keep/transform policy consumed by every pass.
- *
- * <p>Three levels are supported:</p>
- * <ul>
- *   <li><b>keep</b> — no transforms and no renaming</li>
- *   <li><b>soft keep</b> — transforms may run, but names are preserved</li>
- *   <li><b>normal</b> — fully transformable</li>
- * </ul>
- */
 public interface RuleSet {
 
     boolean keepClass(ClassNode node);

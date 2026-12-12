@@ -2,18 +2,6 @@ package io.umbra.core.rules;
 
 import java.util.regex.Pattern;
 
-/**
- * Ant-style glob matcher for internal class names.
- *
- * <ul>
- *   <li>{@code **} matches any sequence including {@code /}</li>
- *   <li>{@code *} matches any sequence except {@code /}</li>
- *   <li>{@code ?} matches exactly one character</li>
- * </ul>
- *
- * Dotted input such as {@code com.example.Main} is normalized to
- * {@code com/example/Main}.
- */
 public final class Glob {
 
     private final String source;

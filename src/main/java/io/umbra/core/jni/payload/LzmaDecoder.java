@@ -2,15 +2,6 @@ package io.umbra.core.jni.payload;
 
 import java.io.IOException;
 
-/**
- * LZMA symbol decoder: literals, matches and rep-matches.
- *
- * <p>Ported from the reference implementation's {@code LzmaDecoder}. The state
- * transitions (0..11), the {@code distSlot} layout, the direct-bit loop and the
- * aligned distance bits all come straight from the LZMA specification; they are
- * reproduced unchanged because a single off-by-one silently produces wrong
- * bytes for every match after it.</p>
- */
 public final class LzmaDecoder extends LzmaState {
 
     final LzDictionary dict;
@@ -35,7 +26,6 @@ public final class LzmaDecoder extends LzmaState {
         this.repLenDecoder.reset();
     }
 
-    /** Decodes until {@code dict.pos == dict.limit}. */
     public void decode() throws IOException {
         if (this.dict.pendingLen > 0) {
             this.dict.repeat(this.dict.pendingDist, this.dict.pendingLen);

@@ -6,16 +6,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
-/**
- * An ordered stack of {@link StringMask} transforms, the
- * {@code IntPolymorphStack} equivalent for characters.
- *
- * <p>{@link #encode} walks the masks in reverse applying their inverse, which is
- * the exact contract of aidsfuscator's
- * {@code ForLoopStringMask.applyInverse}: the runtime replays the masks in
- * forward order over the stored payload, so the build has to undo them in the
- * opposite order.</p>
- */
 public final class MaskChain {
 
     private final List<StringMask> masks = new ArrayList<StringMask>();

@@ -17,20 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Random;
 
-/**
- * Injects compiled runtime template classes into the protected program.
- *
- * <p>Umbra's runtime helpers (string decryptor, VM interpreter, native loader,
- * encrypted-class loader) are ordinary classes inside the obfuscator JAR. A pass
- * copies one into the output pool under a random, unpredictable name. The copy
- * is marked {@code generated} (and therefore never renamed or transformed
- * again) and self-references are remapped together with the class name.</p>
- *
- * <p>Template classes must be self-contained: no nested/anonymous classes
- * (their binary names would break), and no references to other Umbra classes
- * except through template classes injected separately (pass the mapped names in
- * the placeholder map, or resolve them in the pass and splice the strings).</p>
- */
 public final class TemplateInjector {
 
     private TemplateInjector() {
@@ -53,9 +39,21 @@ public final class TemplateInjector {
 
     public static String inject(ClassPool pool, Class<?> template, String prefix, long seed,
                                 Map<String, String> replacements) {
+        return inject(pool, template, prefix, seed, replacements, false);
+    }
+
+    public static String injectAscii(ClassPool pool, Class<?> template, String prefix, long seed,
+                                     Map<String, String> replacements) {
+        return inject(pool, template, prefix, seed, replacements, true);
+    }
+
+    private static String inject(ClassPool pool, Class<?> template, String prefix, long seed,
+                                 Map<String, String> replacements, boolean ascii) {
         ClassNode node = read(template);
         Random random = new Random(seed ^ template.getName().hashCode() ^ pool.classes().size());
-        NameGenerator names = new NameGenerator(random, "");
+        NameGenerator names = ascii
+                ? new NameGenerator(random, "", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 10)
+                : new NameGenerator(random, "");
         String candidate;
         int guard = 0;
         do {
@@ -80,6 +78,7 @@ public final class TemplateInjector {
         remapped.version = Math.min(remapped.version, Opcodes.V1_8);
         stripDebugInfo(remapped);
         pool.addGenerated(remapped);
+        pool.markTemplate(candidate);
         return candidate;
     }
 

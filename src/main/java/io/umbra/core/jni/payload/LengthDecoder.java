@@ -2,7 +2,6 @@ package io.umbra.core.jni.payload;
 
 import java.io.IOException;
 
-/** Decodes a match length: choice -> low (3 bits) / mid (3 bits) / high (8 bits). */
 final class LengthDecoder extends LengthModel {
 
     private final LzmaDecoder decoder;

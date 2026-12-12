@@ -4,7 +4,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Thread-safe counter bag populated by passes and consumed by audit reports. */
 public final class Stats {
 
     private final Map<String, Long> values = new LinkedHashMap<String, Long>();

@@ -6,15 +6,6 @@ import org.objectweb.asm.tree.AnnotationNode;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Annotation descriptors and value readers for the SpongePowered Mixin family.
- *
- * <p>Read-only helpers over ASM tree nodes. Every reader tolerates missing,
- * {@code null} or malformed annotation elements: it skips what it cannot
- * understand and records a short note through {@link MixinCollector} instead of
- * throwing. Both the visible and the invisible annotation lists are searched
- * because Mixin annotations are not {@code @Retention(RUNTIME)}.</p>
- */
 public final class MixinAnnotations {
 
     public static final String MIXIN = "Lorg/spongepowered/asm/mixin/Mixin;";

@@ -35,14 +35,6 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * Plain-main test harness for the native (JNI) code generation layer.
- *
- * <p>Checks the JNI symbol mangling rules, the descriptor splitter, the
- * bytecode-to-C translator on hand-built synthetic methods (no C toolchain
- * required) and, when a C compiler and the JNI headers are available, compiles a
- * tiny generated translation unit into a shared library.</p>
- */
 public final class NativeTest {
 
     private static int checks;
@@ -269,8 +261,7 @@ public final class NativeTest {
         MethodNode method = syntheticMethod("call", "(Ljava/lang/String;)Ljava/lang/String;",
                 Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, 4, 1);
         method.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
-        // hashCode, not length: String.length is an intrinsic now and no longer
-        // exercises the generic Call<Type>MethodA path this case is about.
+
         method.instructions.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/String",
                 "hashCode", "()I", false));
         method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/String",

@@ -17,23 +17,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Basic blocks of one method, recovered from the instruction list and the
- * frames of an {@link org.objectweb.asm.tree.analysis.Analyzer} run.
- *
- * <p>Leaders follow the usual rule: the first instruction, every branch and
- * switch target, every exception handler and every try-range boundary, and the
- * instruction after any terminator. A split point that would create a block with
- * no real instruction is not taken, so a label that shares its position with
- * another label stays inside the block it actually starts - the mapping from
- * label to block is what the edge retargeting uses, and a jump must always be
- * forwarded to the exact label it named, never to the block's first
- * instruction.</p>
- *
- * <p>A block whose entry frame carries operand stack (a handler frame always
- * does) or whose entry is unreachable is reported as such; the pass refuses to
- * put a guard there instead of guessing.</p>
- */
 public final class BlockGraph {
 
     public static final int KIND_GOTO = 0;
@@ -42,7 +25,6 @@ public final class BlockGraph {
     public static final int KIND_FALLTHROUGH = 3;
     public static final int KIND_SWITCH_DEFAULT = 4;
 
-    /** One control-flow edge. {@code label} is the exact instruction the source names. */
     public static final class Edge {
         public final int kind;
         public final AbstractInsnNode site;
@@ -59,7 +41,6 @@ public final class BlockGraph {
         }
     }
 
-    /** One basic block. */
     public static final class Block {
         public final int id;
         public final int from;
@@ -86,7 +67,6 @@ public final class BlockGraph {
     private BlockGraph() {
     }
 
-    /** Splits {@code method}; returns {@code null} when an edge cannot be resolved. */
     public static List<Block> build(MethodNode method, Frame<BasicValue>[] frames) {
         AbstractInsnNode[] arr = method.instructions.toArray();
         int size = arr.length;
@@ -256,7 +236,6 @@ public final class BlockGraph {
         return true;
     }
 
-    /** Points the edge at {@code stub} instead of the instruction it used to name. */
     public static void retarget(Edge edge, LabelNode stub) {
         if (edge.kind == KIND_GOTO || edge.kind == KIND_CONDITIONAL) {
             ((JumpInsnNode) edge.site).label = stub;

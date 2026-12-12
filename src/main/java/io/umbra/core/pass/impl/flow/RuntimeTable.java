@@ -24,31 +24,6 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
-/**
- * Per-class runtime constant table.
- *
- * <p>A protected class gets one or more {@code private static int[]} fields whose
- * entries are filled in {@code <clinit>} by an xorshift chain seeded from
- * {@code System.nanoTime()}. Constants are then materialised as
- * <code>x = TAB[a]; y = TAB[b]; x ^ y</code>, with the table patch
- * <code>TAB[b] = TAB[a] ^ C</code> emitted in the same {@code <clinit>}.</p>
- *
- * <p>Neither array entry is a compile-time constant: both are the output of a
- * runtime PRNG chain that depends on the class-initialisation instant, and the
- * constant {@code C} only appears inside the class initializer, not at any use
- * site. A constant propagation pass therefore has to scalarise the table
- * initialization loop, model the PRNG and carry data flow from {@code <clinit>}
- * into every method before it can fold the value - the algebraic identities
- * this replaces were foldable with a single rewrite pass.</p>
- *
- * <p>The object is two-phase on purpose: {@link #pair(int)} only records an
- * allocation (so a class that is rolled back leaves no orphan field behind) and
- * {@link #materialize(ClassNode)} writes the field and the {@code <clinit>}
- * bootstrap once the class transform is known to be kept.</p>
- *
- * <p>Everything is deterministic for a seed: allocation order, chunk layout,
- * seeds and pair orientation all come from {@link PassContext#random()}.</p>
- */
 public final class RuntimeTable {
 
     public static final String OPTION_ENABLED = "flow.runtimeTables";
@@ -275,10 +250,10 @@ public final class RuntimeTable {
         for (Chunk existing : chunks) {
             names.add(existing.field);
         }
-        String candidate = "z$t" + Integer.toHexString(index);
+        String candidate = "u$t" + Integer.toHexString(index);
         int suffix = 0;
         while (names.contains(candidate)) {
-            candidate = "z$t" + Integer.toHexString(index) + "$" + Integer.toHexString(suffix++);
+            candidate = "ut" + Integer.toHexString(index) + "$" + Integer.toHexString(suffix++);
         }
         return candidate;
     }
