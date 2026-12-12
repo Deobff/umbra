@@ -145,6 +145,8 @@ If you are interested, contact:
 
 **airholygod@yeah.net**
 
+Telegram group: [t.me/Umbramgo](https://t.me/Umbramgo)
+
 ## Build from source
 
 ```cmd
@@ -162,5 +164,5 @@ Umbra.cmd
 ```
 
 <div align="center">
-<sub>By Hyu · MIT License</sub>
+<sub>By Hyu · MIT License · [Telegram](https://t.me/Umbramgo)</sub>
 </div>
