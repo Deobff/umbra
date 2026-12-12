@@ -148,20 +148,12 @@ If you are interested, contact:
 **airholygod@yeah.net**
 
 
-## Build from source
-
-```cmd
-build.cmd
-```
-
-The build writes the CLI and GUI artifacts under `dist/`.
-
 ## Desktop GUI
 
 The JavaFX console shares the same configuration keys as the CLI. Start it with:
 
 ```cmd
-Umbra.cmd
+dist\Umbra.cmd
 ```
 
 <div align="center">
