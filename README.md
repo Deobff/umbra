@@ -162,5 +162,5 @@ Umbra.cmd
 ```
 
 <div align="center">
-<sub>By Hyu · Umbra 3.4.2 · MIT License</sub>
+<sub>By Hyu · MIT License</sub>
 </div>
