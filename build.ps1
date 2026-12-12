@@ -270,8 +270,6 @@ function Build-Package {
     Copy-Item (Join-Path $Root 'umbra-cli.cmd') $stage
     Copy-Item (Join-Path $Root 'umbra-fx.cmd') $stage
     if (Test-Path $guiJar) { Copy-Item $guiJar $stage }
-    Copy-Item (Join-Path $Root 'demo\demo.jar') $stage
-    Copy-Item (Join-Path $Root 'docs') $stage -Recurse
     $pluginDist = Join-Path $Root 'plugins\dist'
     if (Test-Path $pluginDist) {
         $pluginStage = Join-Path $stage 'plugins'
