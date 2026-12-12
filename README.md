@@ -12,6 +12,8 @@
 [![GUI](https://img.shields.io/badge/GUI-JavaFX-10b981?style=flat-square)](#desktop-gui)
 [![Version](https://img.shields.io/badge/version-3.4.2-e30613?style=flat-square)](https://github.com/Deobff/umbra/releases/latest)
 
+<a href="https://t.me/Umbramgo"><img src="assets/telegram.svg" alt="Telegram" width="18" height="18" align="absmiddle"> <strong>Telegram group</strong> · t.me/Umbramgo</a>
+
 [Download latest release](https://github.com/Deobff/umbra/releases/latest) ·
 [Quick start](#quick-start) ·
 [Protection layers](#protection-layers) ·
@@ -145,7 +147,6 @@ If you are interested, contact:
 
 **airholygod@yeah.net**
 
-Telegram group: [t.me/Umbramgo](https://t.me/Umbramgo)
 
 ## Build from source
 
@@ -164,5 +165,5 @@ Umbra.cmd
 ```
 
 <div align="center">
-<sub>By Hyu · MIT License · [Telegram](https://t.me/Umbramgo)</sub>
+<sub>By Hyu · MIT License</sub>
 </div>
