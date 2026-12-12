@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner-home.svg" alt="Umbra — A formidable Java native obfuscator" width="100%">
+<img src="assets/banner-mark.svg" alt="Umbra — A formidable Java native obfuscator" width="100%">
 
 # Umbra
 
